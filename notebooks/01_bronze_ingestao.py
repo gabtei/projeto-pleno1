@@ -2,13 +2,15 @@
 # MAGIC %md
 # MAGIC # 01 · Ingestão Landing & Camada Bronze — OpenFDA Enforcement API
 # MAGIC
-# MAGIC Este notebook implementa um pipeline **parametrizado, defensivo e idempotente** que leva os dados de recalls sanitários da **OpenFDA Enforcement API** até a camada **Bronze** em formato **Delta Lake**.
+# MAGIC Este notebook implementa um pipeline **parametrizado, defensivo, imutável e idempotente** que leva os dados de recalls sanitários da **OpenFDA Enforcement API** até a camada **Bronze** em formato **Delta Lake**.
 # MAGIC
 # MAGIC ### Arquitetura e Garantias desta Camada
 # MAGIC 1. **Nenhuma escolha manual de caminho ou tabela:** o parâmetro `categoria` (`food`, `drug` ou `device`) deriva automaticamente o endpoint da API, o diretório da Landing, o diretório exclusivo de checkpoint e a tabela Delta de destino.
 # MAGIC 2. **Extração defensiva contra carga parcial:** antes de salvar cada mês na Landing (byte a byte), validamos `meta.results.total <= 1000` e `len(results) == meta.results.total`. Se houver qualquer divergência, o arquivo não é gravado e o Job falha explicitamente.
-# MAGIC 3. **Pastas no padrão Hive (`ano=YYYY/mes=MM.json`):** caminho determinístico que permite reprocessamento sem duplicação e *partition pruning*.
-# MAGIC 4. **Auto Loader com memória (`cloudFiles` + `availableNow=True`):** processa apenas arquivos novos, grava colunas de auditoria (`_ingerido_em`, `_arquivo_origem`, `_categoria`) e garante **0 linhas novas** na segunda execução sem novos arquivos.
+# MAGIC 3. **Snapshots mensais imutáveis em pastas Hive (`ano=YYYY/mes=MM/coleta=YYYY-MM-DD_<hash12>.json`):**
+# MAGIC    - Se o conteúdo retornado pela API **não mudou** (mesmo hash canônico SHA-256), nenhum arquivo duplicado é gravado.
+# MAGIC    - Se a FDA **revisar qualquer registro** de um mês já carregado, o hash muda e um **novo snapshot imutável** é gravado — garantindo que o **Auto Loader** ingira a revisão automaticamente na Bronze sem sobrescrever o histórico anterior.
+# MAGIC 4. **Auto Loader com memória (`cloudFiles` + `availableNow=True`):** processa apenas snapshots novos, grava colunas de auditoria (`_categoria`, `_coleta_em`, `_hash_snapshot`, `_ingerido_em`, `_arquivo_origem`) e garante **0 linhas novas** na segunda execução sem novidades.
 
 # COMMAND ----------
 
@@ -20,6 +22,7 @@
 import os
 import sys
 import time
+from datetime import date
 
 import requests
 from pyspark.sql import functions as F
@@ -32,9 +35,12 @@ if RAIZ_PROJETO not in sys.path:
 from src.openfda_utils import (  # noqa: E402
     CATEGORIAS_OPENFDA,
     LIMITE_MAXIMO_OPENFDA,
-    caminho_arquivo_landing,
+    calcular_hash_payload,
+    caminho_snapshot_landing,
     derivar_configuracao_categoria,
     montar_filtro_report_date,
+    pasta_mensal_landing,
+    snapshot_ja_existe,
     validar_ano,
     validar_catalogo,
     validar_categoria,
@@ -79,18 +85,18 @@ spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOGO}.bronze.checkpoints")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Extração Defensiva da OpenFDA para a Landing (Byte a Byte)
+# MAGIC ## 2. Extração Defensiva para Snapshots Mensais Imutáveis na Landing
 # MAGIC
-# MAGIC - **Backoff exponencial (`1s, 2s, 4s, 8s, 16s`)** aplicado **somente** para `HTTP 429` (limite de taxa) e `5xx` (instabilidade temporária do servidor).
-# MAGIC - Erros `4xx` falham imediatamente (exceto `404` com código oficial `NOT_FOUND` da OpenFDA, que indica mês sem recalls publicados).
-# MAGIC - **Trava anti-carga parcial:** nenhum arquivo é gravado se `len(results) != meta.results.total` ou se `total > 1000`.
+# MAGIC - **Backoff exponencial (`1s, 2s, 4s, 8s, 16s`)** aplicado **somente** para `HTTP 429` e `5xx`.
+# MAGIC - **Trava anti-carga parcial:** nenhum snapshot é gravado se `len(results) != meta.results.total` ou se `total > 1000`.
+# MAGIC - **Imutabilidade por hash:** se a pasta `ano=YYYY/mes=MM/` já possui um arquivo com o mesmo hash canônico SHA-256, o mês é pulado sem reescrita. Se a FDA revisar qualquer item do mês, um novo arquivo `coleta=YYYY-MM-DD_<novo_hash>.json` é criado para ingestão incremental pelo Auto Loader.
 
 # COMMAND ----------
 
 
 def chamar_api_openfda(url: str, params: dict, tentativas: int = 5) -> requests.Response | None:
     """Executa requisição GET com backoff exponencial em 429/5xx e tratamento explícito de 404 NOT_FOUND."""
-    headers = {"User-Agent": "lakehouse-regulatorio-openfda/1.0"}
+    headers = {"User-Agent": "sanitalake-openfda/1.1"}
     ultimo_erro = None
 
     for tentativa in range(tentativas):
@@ -125,17 +131,15 @@ def chamar_api_openfda(url: str, params: dict, tentativas: int = 5) -> requests.
     raise RuntimeError("Falha inesperada ao chamar a OpenFDA API.")
 
 
-def extrair_ano_para_landing(ano: int) -> list[tuple[int, int, int, int, str]]:
-    """Extrai os 12 meses do ano-base para a Landing com conferência pré-gravação."""
-    pasta_ano = f"{LANDING_DIR}/ano={ano}"
-    os.makedirs(pasta_ano, exist_ok=True)
-
-    resumo_meses: list[tuple[int, int, int, int, str]] = []
+def extrair_ano_para_landing(ano: int) -> list[tuple[int, int, int, int, str, str]]:
+    """Extrai os 12 meses do ano-base como snapshots imutáveis na Landing com conferência pré-gravação."""
+    data_coleta = date.today()
+    resumo_meses: list[tuple[int, int, int, int, str, str]] = []
     falhas: list[tuple[str, str]] = []
 
-    print(f"Iniciando extração de '{CATEGORIA}' ({CFG['rotulo_pt']}) para {ano}...")
-    print(f"{'Mês':<10} {'Total API':>10} {'Recebidos':>10}  Status")
-    print("-" * 52)
+    print(f"Iniciando extração de '{CATEGORIA}' ({CFG['rotulo_pt']}) para {ano} (coleta={data_coleta})...")
+    print(f"{'Mês':<10} {'Total API':>10} {'Recebidos':>10} {'Hash':<14} Status")
+    print("-" * 74)
 
     for mes in range(1, 13):
         filtro = montar_filtro_report_date(ano, mes)
@@ -145,30 +149,45 @@ def extrair_ano_para_landing(ano: int) -> list[tuple[int, int, int, int, str]]:
         try:
             resp = chamar_api_openfda(ENDPOINT, params)
             if resp is None:
-                resumo_meses.append((ano, mes, 0, 0, "SEM_REGISTROS"))
-                print(f"{rotulo_mes:<10} {0:>10} {0:>10}  (sem registros publicados)")
+                resumo_meses.append((ano, mes, 0, 0, "—", "SEM_REGISTROS"))
+                print(f"{rotulo_mes:<10} {0:>10} {0:>10} {'—':<14} (sem registros publicados)")
                 continue
 
             payload = resp.json()
             total_api, recebidos = validar_payload_openfda(payload, LIMITE_MAXIMO_OPENFDA)
+            hash_payload = calcular_hash_payload(payload)
 
-            caminho_destino = caminho_arquivo_landing(LANDING_DIR, ano, mes)
-            with open(caminho_destino, "wb") as arquivo:
-                arquivo.write(resp.content)
+            pasta_mes = pasta_mensal_landing(LANDING_DIR, ano, mes)
+            os.makedirs(pasta_mes, exist_ok=True)
+            arquivos_existentes = os.listdir(pasta_mes)
 
-            resumo_meses.append((ano, mes, total_api, recebidos, "OK"))
-            print(f"{rotulo_mes:<10} {total_api:>10} {recebidos:>10}  ✓ conferido e gravado")
+            if snapshot_ja_existe(arquivos_existentes, hash_payload):
+                resumo_meses.append((ano, mes, total_api, recebidos, hash_payload, "INALTERADO"))
+                print(f"{rotulo_mes:<10} {total_api:>10} {recebidos:>10} {hash_payload:<14} ✓ snapshot idêntico já existe")
+            else:
+                caminho_destino = caminho_snapshot_landing(
+                    LANDING_DIR, ano, mes, hash_payload, data_coleta=data_coleta
+                )
+                with open(caminho_destino, "wb") as arquivo:
+                    arquivo.write(resp.content)
+
+                resumo_meses.append((ano, mes, total_api, recebidos, hash_payload, "NOVO_SNAPSHOT"))
+                print(f"{rotulo_mes:<10} {total_api:>10} {recebidos:>10} {hash_payload:<14} ✓ novo snapshot gravado")
 
         except Exception as erro:
             falhas.append((rotulo_mes, str(erro)))
-            resumo_meses.append((ano, mes, -1, -1, f"ERRO: {erro}"))
-            print(f"{rotulo_mes:<10} {'ERRO':>10} {'ERRO':>10}  ✗ {erro}")
+            resumo_meses.append((ano, mes, -1, -1, "ERRO", f"ERRO: {erro}"))
+            print(f"{rotulo_mes:<10} {'ERRO':>10} {'ERRO':>10} {'ERRO':<14} ✗ {erro}")
 
         time.sleep(0.5)
 
     total_conferido = sum(item[3] for item in resumo_meses if item[3] >= 0)
-    print("-" * 52)
-    print(f"Total conferido na Landing ({CATEGORIA}/{ano}): {total_conferido:,} registros".replace(",", "."))
+    novos = sum(1 for item in resumo_meses if item[5] == "NOVO_SNAPSHOT")
+    print("-" * 74)
+    print(
+        f"Total conferido ({CATEGORIA}/{ano}): {total_conferido:,} registros | "
+        f"novos snapshots gravados: {novos}".replace(",", ".")
+    )
 
     if falhas:
         raise RuntimeError(f"{len(falhas)} mês(es) falharam na extração de '{CATEGORIA}': {falhas}")
@@ -180,21 +199,27 @@ if EXTRAIR:
     resumo_extracao = extrair_ano_para_landing(ANO)
     df_conferencia_landing = spark.createDataFrame(
         resumo_extracao,
-        schema=["ano", "mes", "total_informado_api", "total_gravado_landing", "status_extracao"],
+        schema=[
+            "ano",
+            "mes",
+            "total_informado_api",
+            "total_gravado_landing",
+            "hash_snapshot",
+            "status_extracao",
+        ],
     )
     display(df_conferencia_landing)
 else:
-    print(f"Extração desativada (extrair=nao). Reutilizando arquivos já existentes em {LANDING_DIR}.")
+    print(f"Extração desativada (extrair=nao). Reutilizando snapshots já existentes em {LANDING_DIR}.")
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## 3. Carga Incremental na Camada Bronze com Auto Loader (`cloudFiles`)
 # MAGIC
-# MAGIC - **`multiLine = true`:** cada arquivo mensal da OpenFDA é um único objeto JSON contendo `meta` e o array `results`.
-# MAGIC - **`cloudFiles.inferColumnTypes = true`:** preserva arrays e estruturas aninhadas sem achatar tudo como `STRING`.
-# MAGIC - **`cloudFiles.schemaHints`:** pré-declara campos opcionais conhecidos da OpenFDA (como `termination_date`, que pode estar ausente em meses de `device` sem recalls encerrados), evitando interrupções desnecessárias de evolução de schema.
-# MAGIC - **`trigger(availableNow=True)`:** processa apenas os arquivos novos pendentes no checkpoint e encerra (padrão serverless batch com memória).
+# MAGIC - **`cloudFiles.partitionColumns = "ano,mes"`:** extrai automaticamente as colunas de partição `ano` e `mes` das pastas Hive `ano=YYYY/mes=MM/`.
+# MAGIC - **`_coleta_em` e `_hash_snapshot`:** metadados de proveniência extraídos do nome imutável do snapshot para ordenação temporal na Silver.
+# MAGIC - **`trigger(availableNow=True)`:** processa apenas snapshots ainda não registrados no checkpoint e encerra.
 
 # COMMAND ----------
 
@@ -211,7 +236,7 @@ SCHEMA_HINTS_OPENFDA = (
 
 
 def executar_auto_loader() -> None:
-    """Executa ingestão incremental da Landing para a tabela Delta Bronze."""
+    """Executa ingestão incremental dos snapshots imutáveis da Landing para a Bronze Delta."""
     consulta = (
         spark.readStream.format("cloudFiles")
         .option("cloudFiles.format", "json")
@@ -220,11 +245,25 @@ def executar_auto_loader() -> None:
         .option("cloudFiles.schemaHints", SCHEMA_HINTS_OPENFDA)
         .option("cloudFiles.schemaLocation", f"{CHECKPOINT_DIR}/_schema")
         .option("cloudFiles.schemaEvolutionMode", "addNewColumns")
-        .option("cloudFiles.partitionColumns", "ano")
+        .option("cloudFiles.partitionColumns", "ano,mes")
         .load(LANDING_DIR)
         .withColumn("_categoria", F.lit(CATEGORIA))
         .withColumn("_ingerido_em", F.current_timestamp())
         .withColumn("_arquivo_origem", F.col("_metadata.file_path"))
+        .withColumn(
+            "_coleta_em",
+            F.coalesce(
+                F.to_date(
+                    F.regexp_extract(F.col("_metadata.file_path"), r"coleta=([0-9]{4}-[0-9]{2}-[0-9]{2})", 1),
+                    "yyyy-MM-dd",
+                ),
+                F.to_date(F.current_timestamp()),
+            ),
+        )
+        .withColumn(
+            "_hash_snapshot",
+            F.regexp_extract(F.col("_metadata.file_path"), r"_([0-9a-f]{8,64})\.json$", 1),
+        )
         .writeStream.option("checkpointLocation", CHECKPOINT_DIR)
         .option("mergeSchema", "true")
         .trigger(availableNow=True)
@@ -233,8 +272,6 @@ def executar_auto_loader() -> None:
     consulta.awaitTermination()
 
 
-# Caso surja um novo campo inesperado na API no futuro, o Auto Loader atualiza _schema
-# e a segunda passagem conclui a ingestão automaticamente sem perda de dados.
 try:
     executar_auto_loader()
 except Exception as exc:
@@ -246,47 +283,47 @@ except Exception as exc:
 
 spark.sql(
     f"COMMENT ON TABLE {TABELA_BRONZE} IS "
-    f"'Camada Bronze ({CFG['rotulo_pt']}): respostas JSON originais da OpenFDA Enforcement API "
-    f"ingeridas via Auto Loader com colunas de auditoria (_categoria, _ingerido_em, _arquivo_origem).'"
+    f"'Camada Bronze ({CFG['rotulo_pt']}): snapshots mensais imutáveis da OpenFDA Enforcement API "
+    f"ingeridos via Auto Loader com metadados de proveniência (_categoria, _coleta_em, _hash_snapshot, _ingerido_em, _arquivo_origem).'"
 )
 
 metricas_bronze = (
     spark.table(TABELA_BRONZE)
     .agg(
-        F.count("*").alias("arquivos_linhas"),
-        F.sum(F.size("results")).alias("total_recalls"),
+        F.count("*").alias("snapshots_totais"),
+        F.sum(F.size("results")).alias("recalls_em_todos_snapshots"),
     )
     .first()
 )
 
-linhas_novas = metricas_bronze.arquivos_linhas - linhas_antes
+linhas_novas = metricas_bronze.snapshots_totais - linhas_antes
 print(f"Tabela Bronze: {TABELA_BRONZE}")
-print(f"  Linhas novas nesta execução : {linhas_novas}")
-print(f"  Total de linhas (arquivos)  : {metricas_bronze.arquivos_linhas}")
-print(f"  Total de recalls em results : {metricas_bronze.total_recalls:,}".replace(",", "."))
+print(f"  Snapshots novos nesta execução : {linhas_novas}")
+print(f"  Total de snapshots acumulados  : {metricas_bronze.snapshots_totais}")
+print(f"  Total de itens em results      : {metricas_bronze.recalls_em_todos_snapshots:,}".replace(",", "."))
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4. Conferência Quantitativa (API vs. Bronze) e Auditoria do Histórico Delta
-# MAGIC
-# MAGIC Validamos em SQL se cada arquivo ingerido na Bronze possui exatamente a mesma quantidade de elementos em `results` que o cabeçalho `meta.results.total` informado pela OpenFDA.
+# MAGIC ## 4. Conferência Quantitativa (API vs. Bronze) por Snapshot e Visão Mais Recente
 
 # COMMAND ----------
 
 df_conferencia_bronze = spark.sql(
     f"""
     SELECT
-        _categoria                                                AS categoria,
-        CAST(ano AS INT)                                          AS ano,
-        CAST(regexp_extract(_arquivo_origem, 'mes=([0-9]{{2}})', 1) AS INT) AS mes,
-        meta.results.total                                        AS total_informado_api,
-        size(results)                                             AS total_carregado_bronze,
-        meta.results.total = size(results)                        AS conferencia_ok,
-        meta.last_updated                                         AS data_atualizacao_api,
-        _arquivo_origem                                           AS arquivo_origem
+        _categoria                          AS categoria,
+        CAST(ano AS INT)                    AS ano,
+        CAST(mes AS INT)                    AS mes,
+        _coleta_em                          AS coleta_em,
+        _hash_snapshot                      AS hash_snapshot,
+        meta.results.total                  AS total_informado_api,
+        size(results)                       AS total_carregado_bronze,
+        meta.results.total = size(results)  AS conferencia_ok,
+        meta.last_updated                   AS data_atualizacao_api,
+        _arquivo_origem                     AS arquivo_origem
     FROM {TABELA_BRONZE}
-    ORDER BY ano, mes
+    ORDER BY ano, mes, _coleta_em DESC, _ingerido_em DESC
     """
 )
 display(df_conferencia_bronze)
@@ -295,7 +332,7 @@ divergencias = df_conferencia_bronze.filter("NOT conferencia_ok").count()
 if divergencias > 0:
     raise ValueError(
         f"Falha de reconciliação na Bronze ({TABELA_BRONZE}): "
-        f"{divergencias} arquivo(s) com contagem divergente entre API e Bronze."
+        f"{divergencias} snapshot(s) com contagem divergente entre API e Bronze."
     )
 
 print(f"✓ Reconciliação API -> Bronze 100% aprovada para '{CATEGORIA}' (0 divergências).")
@@ -304,8 +341,6 @@ print(f"✓ Reconciliação API -> Bronze 100% aprovada para '{CATEGORIA}' (0 di
 
 # MAGIC %md
 # MAGIC ## 5. Histórico Delta (`DESCRIBE HISTORY`)
-# MAGIC
-# MAGIC Na 2ª execução sem arquivos novos, o Auto Loader grava **0 linhas** e o Delta não registra commits vazios — comprovando idempotência na Bronze.
 
 # COMMAND ----------
 
