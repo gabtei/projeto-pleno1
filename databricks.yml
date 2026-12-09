@@ -1,0 +1,94 @@
+bundle:
+  name: lakehouse-regulatorio-openfda
+
+variables:
+  catalogo:
+    description: "Catálogo no Unity Catalog onde residem as camadas Bronze, Silver e Gold"
+    default: "regulacao_fda"
+
+resources:
+  jobs:
+    pipeline_recalls_fda:
+      name: "pipeline_recalls_fda"
+      description: "Pipeline medalhão OpenFDA Enforcement API (Landing -> Bronze -> Silver -> Gold) em computação Serverless."
+      performance_target: STANDARD
+      max_concurrent_runs: 1
+      tags:
+        projeto: "lakehouse-regulatorio-openfda"
+        camada: "medalhao"
+        ambiente: "${bundle.target}"
+        aidevkit_project: "ai-dev-kit"
+      parameters:
+        - name: ano
+          default: "2025"
+        - name: extrair
+          default: "nao"
+        - name: catalogo
+          default: "${var.catalogo}"
+      tasks:
+        # =====================================================================
+        # Camada Landing + Bronze (paralelo: cada categoria tem tabela/checkpoint isolados)
+        # =====================================================================
+        - task_key: bronze_food
+          notebook_task:
+            notebook_path: ./notebooks/01_bronze_ingestao.py
+            base_parameters:
+              categoria: food
+
+        - task_key: bronze_drug
+          notebook_task:
+            notebook_path: ./notebooks/01_bronze_ingestao.py
+            base_parameters:
+              categoria: drug
+
+        - task_key: bronze_device
+          notebook_task:
+            notebook_path: ./notebooks/01_bronze_ingestao.py
+            base_parameters:
+              categoria: device
+
+        # =====================================================================
+        # Camada Silver (sequencial na mesma tabela Delta para evitar ConcurrentAppendException)
+        # =====================================================================
+        - task_key: silver_food
+          depends_on:
+            - task_key: bronze_food
+          notebook_task:
+            notebook_path: ./notebooks/02_silver_recalls.py
+            base_parameters:
+              categoria: food
+              simular_revisao: nao
+
+        - task_key: silver_drug
+          depends_on:
+            - task_key: bronze_drug
+            - task_key: silver_food
+          notebook_task:
+            notebook_path: ./notebooks/02_silver_recalls.py
+            base_parameters:
+              categoria: drug
+              simular_revisao: nao
+
+        - task_key: silver_device
+          depends_on:
+            - task_key: bronze_device
+            - task_key: silver_drug
+          notebook_task:
+            notebook_path: ./notebooks/02_silver_recalls.py
+            base_parameters:
+              categoria: device
+              simular_revisao: nao
+
+        # =====================================================================
+        # Camada Gold (100% SQL: 3 tabelas analíticas + reconciliação contra Silver)
+        # =====================================================================
+        - task_key: gold_analitico
+          depends_on:
+            - task_key: silver_device
+          notebook_task:
+            notebook_path: ./notebooks/03_gold_analitico.sql
+
+targets:
+  dev:
+    mode: development
+    default: true

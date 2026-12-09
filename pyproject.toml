@@ -1,0 +1,31 @@
+[project]
+name = "lakehouse-regulatorio-openfda"
+version = "1.0.0"
+description = "Data Lakehouse Medallion (Landing, Bronze, Silver, Gold) no Databricks com OpenFDA Enforcement API e DABs."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v --tb=short"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+exclude = [
+    ".databricks",
+    ".git",
+    ".venv",
+    "local",
+    "notebooks",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["S101"]
+"scripts/gerar_relatorios.py" = ["E501"]

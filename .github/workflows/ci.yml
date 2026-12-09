@@ -1,0 +1,85 @@
+name: CI · Qualidade, Testes e Segurança
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  qualidade-e-seguranca:
+    name: Lint, Testes Unitários, YAML e Auditoria de Segurança
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar uv e Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint e formatação com Ruff
+        run: |
+          uv run --with ruff ruff check src tests scripts
+          uv run --with ruff ruff format --check src tests scripts
+
+      - name: Executar testes unitários com pytest
+        run: uv run --with pytest pytest
+
+      - name: Validar sintaxe de arquivos YAML (databricks.yml e workflows)
+        run: |
+          uv run --with pyyaml python -c "
+          import pathlib, yaml
+          alvos = [pathlib.Path('databricks.yml'), *pathlib.Path('.github/workflows').glob('*.yml')]
+          for arquivo in alvos:
+              with arquivo.open('r', encoding='utf-8') as f:
+                  conteudo = yaml.safe_load(f)
+              assert isinstance(conteudo, dict), f'YAML inválido em {arquivo}'
+              print(f'✓ YAML válido: {arquivo}')
+          "
+
+      - name: Auditoria de segurança, privacidade e higiene do repositório
+        run: |
+          python3 -c "
+          import pathlib, re, subprocess, sys
+
+          erros = []
+
+          # 1. Pasta local/ nunca pode ser versionada
+          rastreados_local = subprocess.check_output(['git', 'ls-files', 'local/'], text=True).strip()
+          if rastreados_local:
+              erros.append(f'Arquivos da pasta local/ foram rastreados no Git: {rastreados_local}')
+
+          # 2. Varredura de segredos e credenciais nos arquivos rastreados
+          padroes_proibidos = [
+              (r'dapi[0-9a-fA-F]{20,}', 'Possível token PAT Databricks exposto'),
+              (r'ghp_[A-Za-z0-9]{20,}', 'Possível token clássico do GitHub exposto'),
+              (r'github_pat_[A-Za-z0-9_]{20,}', 'Possível token fine-grained do GitHub exposto'),
+              (r'dbc-[a-z0-9-]+\.cloud\.databricks\.com', 'URL privada de workspace Databricks hardcoded'),
+              (r'-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----', 'Chave privada exposta'),
+          ]
+
+          arquivos = subprocess.check_output(['git', 'ls-files'], text=True).splitlines()
+          for caminho in arquivos:
+              if caminho == '.github/workflows/ci.yml':
+                  continue
+              p = pathlib.Path(caminho)
+              if not p.is_file() or p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp'}:
+                  continue
+              texto = p.read_text(encoding='utf-8', errors='ignore')
+              for regex, mensagem in padroes_proibidos:
+                  if re.search(regex, texto):
+                      erros.append(f'{mensagem} em {caminho}')
+
+          if erros:
+              for e in erros:
+                  print(f'✗ FALHA DE SEGURANÇA: {e}', file=sys.stderr)
+              sys.exit(1)
+
+          print(f'✓ Auditoria de segurança aprovada ({len(arquivos)} arquivos verificados, 0 violações).')
+          "
