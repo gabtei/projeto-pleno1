@@ -18,11 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-pages:
-    name: Publicar pasta reports/ no GitHub Pages
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    name: Empacotar pasta reports/
     runs-on: ubuntu-latest
     steps:
       - name: Checkout do repositório
@@ -31,11 +28,19 @@ jobs:
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Empacotar pasta reports/
+      - name: Gerar artefato github-pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: "reports"
 
+  deploy:
+    name: Publicar portal no GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
       - name: Publicar no GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
