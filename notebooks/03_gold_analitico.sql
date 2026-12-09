@@ -5,11 +5,11 @@
 -- MAGIC Este notebook é escrito **exclusivamente em SQL** para máxima legibilidade por analistas de dados, equipes de compliance e ferramentas de BI.
 -- MAGIC
 -- MAGIC ### Perguntas de Negócio Respondidas
--- MAGIC 1. **`gold.recalls_por_mes`** — *Qual é a evolução mensal de recalls por categoria regulatória e qual a pressão de ocorrências críticas (`Class I`) e em aberto (`Ongoing`)?*
--- MAGIC 2. **`gold.recalls_por_classificacao_risco`** — *Como os recalls se distribuem por classificação de severidade (`Class I`, `II`, `III`), iniciativa (voluntária vs. mandatária FDA) e qual o SLA médio em dias até o reporte oficial e encerramento?*
--- MAGIC 3. **`gold.recalls_por_geografia_e_empresas`** — *Quais países, estados e empresas concentram o maior volume de recalls totais e críticos (`Class I`) por categoria?*
+-- MAGIC 1. **`gold.recalls_por_mes`** — *Qual é a evolução mensal de recalls por categoria regulatória, qual a proporção de ocorrências críticas (`Class I`) e como se distribui o status publicado pela FDA (`Ongoing` vs. `Terminated`/`Completed`)?*
+-- MAGIC 2. **`gold.recalls_por_classificacao_risco`** — *Como os recalls se distribuem por classificação de severidade (`Class I`, `II`, `III`), iniciativa (voluntária vs. mandatária FDA) e quantos dias decorrem entre o início do recall e a emissão do relatório oficial / encerramento?*
+-- MAGIC 3. **`gold.recalls_por_geografia_e_empresas`** — *Quais países, estados e empresas (localização da sede da empresa responsável `recalling_firm`) concentram o maior volume de recalls totais e críticos (`Class I`) por categoria?*
 -- MAGIC
--- MAGIC Todas as tabelas usam `CREATE OR REPLACE TABLE` (operação atômica no Delta Lake), possuem `COMMENT` em Português/BR na tabela e nas colunas e são validadas ao final contra `silver.recalls`.
+-- MAGIC Todas as tabelas usam `CREATE OR REPLACE TABLE` (operação atômica no Delta Lake), possuem `COMMENT` em Português/BR na tabela e nas colunas e passam ao final por uma **reconciliação bloqueante (`LEFT JOIN` + `assert_true`)** que interrompe o Job se qualquer categoria estiver ausente ou divergir da Silver.
 
 -- COMMAND ----------
 
@@ -65,15 +65,15 @@ ORDER BY ano_relatorio, mes_relatorio, categoria;
 
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN categoria             COMMENT 'Categoria regulatória OpenFDA (food, drug, device).';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN rotulo_categoria      COMMENT 'Nome da categoria em Português/BR (Alimentos, Medicamentos, Dispositivos Médicos).';
-ALTER TABLE gold.recalls_por_mes ALTER COLUMN ano_relatorio         COMMENT 'Ano de publicação no Enforcement Report da FDA.';
-ALTER TABLE gold.recalls_por_mes ALTER COLUMN mes_relatorio         COMMENT 'Mês de publicação (1 a 12).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN ano_relatorio         COMMENT 'Ano de emissão no Enforcement Report da FDA.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN mes_relatorio         COMMENT 'Mês de emissão (1 a 12).';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN mes_referencia        COMMENT 'Primeiro dia do mês de referência (facilita séries temporais em BI).';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN total_recalls         COMMENT 'Quantidade total de itens de recall no mês e categoria.';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN eventos_distintos     COMMENT 'Quantidade de eventos distintos (id_evento) no mês e categoria.';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_classe_1      COMMENT 'Quantidade de recalls críticos Class I (risco de morte ou dano grave à saúde).';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN pct_classe_1          COMMENT 'Percentual de recalls Class I dentro do total do mês e categoria.';
-ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_em_aberto     COMMENT 'Recalls com status Ongoing.';
-ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_encerrados    COMMENT 'Recalls com status Terminated ou Completed.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_em_aberto     COMMENT 'Recalls com status publicado pela FDA igual a Ongoing.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_encerrados    COMMENT 'Recalls com status publicado pela FDA igual a Terminated ou Completed.';
 ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_com_alerta_dq COMMENT 'Recalls sinalizados por alguma regra não bloqueante de Data Quality na Silver.';
 
 -- COMMAND ----------
@@ -95,12 +95,12 @@ ORDER BY mes_referencia;
 -- COMMAND ----------
 
 -- MAGIC %md
--- MAGIC ## 2. Pergunta 2 — Perfil de Severidade, Iniciativa e SLA Regulatório (`gold.recalls_por_classificacao_risco`)
+-- MAGIC ## 2. Pergunta 2 — Severidade, Iniciativa e Intervalos de Tempo (`gold.recalls_por_classificacao_risco`)
 
 -- COMMAND ----------
 
 CREATE OR REPLACE TABLE gold.recalls_por_classificacao_risco
-COMMENT 'Distribuição de recalls por categoria e classificação de risco FDA, incluindo iniciativa regulatória e SLA médio/mediano em dias.'
+COMMENT 'Distribuição de recalls por categoria e classificação de risco FDA, incluindo iniciativa regulatória e dias entre início do recall e emissão do relatório / encerramento.'
 AS
 SELECT
     categoria,
@@ -135,11 +135,11 @@ ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN pct_na_categoria  
 ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_voluntarios          COMMENT 'Recalls iniciados voluntariamente pela empresa.';
 ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_mandatarios_fda      COMMENT 'Recalls determinados mandatoriamente pela FDA.';
 ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_origem_nao_informada COMMENT 'Recalls sem origem_iniciativa informada no registro bruto (tratados na DQ-4).';
-ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_em_aberto            COMMENT 'Recalls ainda em aberto (Ongoing).';
-ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_encerrados           COMMENT 'Recalls concluídos ou encerrados (Completed / Terminated).';
-ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_relatorio     COMMENT 'Média de dias entre o início do recall e a publicação oficial pela FDA.';
-ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN mediana_dias_ate_relatorio   COMMENT 'Mediana de dias entre o início do recall e a publicação oficial pela FDA.';
-ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_encerramento  COMMENT 'Duração média em dias entre o início do recall e o encerramento oficial (apenas encerrados).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_em_aberto            COMMENT 'Recalls com status publicado pela FDA igual a Ongoing.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_encerrados           COMMENT 'Recalls com status publicado pela FDA igual a Completed ou Terminated.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_relatorio     COMMENT 'Média de dias entre o início do recall e a emissão do relatório oficial da FDA.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN mediana_dias_ate_relatorio   COMMENT 'Mediana de dias entre o início do recall e a emissão do relatório oficial da FDA.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_encerramento  COMMENT 'Média de dias entre o início do recall e a data de encerramento publicada pela FDA.';
 
 -- COMMAND ----------
 
@@ -148,12 +148,12 @@ SELECT * FROM gold.recalls_por_classificacao_risco ORDER BY categoria, classific
 -- COMMAND ----------
 
 -- MAGIC %md
--- MAGIC ## 3. Pergunta 3 — Concentração Geográfica e Exposição Corporativa (`gold.recalls_por_geografia_e_empresas`)
+-- MAGIC ## 3. Pergunta 3 — Localização da Empresa Responsável e Exposição Corporativa (`gold.recalls_por_geografia_e_empresas`)
 
 -- COMMAND ----------
 
 CREATE OR REPLACE TABLE gold.recalls_por_geografia_e_empresas
-COMMENT 'Concentração geográfica (país/estado) e exposição por empresa fabricante/distribuidora, mantendo soma exata contra silver.recalls.'
+COMMENT 'Localização da sede da empresa responsável (recalling_firm: país e estado) e exposição por empresa, mantendo soma exata contra silver.recalls. Não representa área de distribuição dos produtos.'
 AS
 SELECT
     categoria,
@@ -184,16 +184,16 @@ ORDER BY categoria, recalls_classe_1 DESC, total_recalls DESC;
 
 ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN categoria             COMMENT 'Categoria regulatória OpenFDA (food, drug, device).';
 ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN rotulo_categoria      COMMENT 'Nome da categoria em Português/BR.';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN pais                  COMMENT 'País sede da empresa responsável (normalizado para Não Informado quando ausente).';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN estado_normalizado    COMMENT 'Estado/UF da empresa nos EUA ou marcador Internacional / Não Informado.';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN eh_eua                COMMENT 'Indicador se a sede da empresa está nos Estados Unidos.';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN empresa_responsavel   COMMENT 'Nome da empresa responsável pelo recall.';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN total_recalls         COMMENT 'Total de itens de recall atribuídos à empresa/localidade.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN pais                  COMMENT 'País sede da empresa responsável pelo recall (recalling_firm).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN estado_normalizado    COMMENT 'Estado/UF da sede da empresa nos EUA ou marcador Internacional / Não Informado.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN eh_eua                COMMENT 'Indicador se a sede da empresa responsável está nos Estados Unidos.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN empresa_responsavel   COMMENT 'Nome da empresa responsável pelo recall (recalling_firm).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN total_recalls         COMMENT 'Total de itens de recall atribuídos à empresa/localidade da sede.';
 ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN eventos_distintos     COMMENT 'Quantidade de eventos distintos (id_evento).';
 ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_classe_1      COMMENT 'Quantidade de recalls críticos Class I.';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_em_aberto     COMMENT 'Quantidade de recalls em aberto (Ongoing).';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_encerrados    COMMENT 'Quantidade de recalls encerrados (Terminated / Completed).';
-ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN taxa_encerramento_pct COMMENT 'Percentual de recalls encerrados em relação ao total.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_em_aberto     COMMENT 'Recalls com status publicado pela FDA igual a Ongoing.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_encerrados    COMMENT 'Recalls com status publicado pela FDA igual a Terminated ou Completed.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN taxa_encerramento_pct COMMENT 'Percentual de recalls com status publicado Terminated ou Completed.';
 
 -- COMMAND ----------
 
@@ -221,13 +221,21 @@ ORDER BY rotulo_categoria, posicao;
 -- COMMAND ----------
 
 -- MAGIC %md
--- MAGIC ## 4. Conferência Obrigatória: Reconciliação Gold vs. Silver (Requisito 6)
+-- MAGIC ## 4. Conferência Obrigatória e Bloqueante: Reconciliação Gold vs. Silver (`LEFT JOIN` + `assert_true`)
 -- MAGIC
--- MAGIC A soma de `total_recalls` em **todas as três tabelas Gold** precisa bater exatamente com a contagem de `silver.recalls` em cada categoria (`todas_batem = true`).
+-- MAGIC A conferência parte explicitamente das **três categorias esperadas** (`food`, `drug`, `device`) com `LEFT JOIN` para que nenhuma categoria ausente seja ocultada. Se houver ausência ou qualquer divergência de contagem entre Silver e qualquer tabela Gold, `assert_true(...)` **interrompe o Job com erro explicativo** identificando a categoria e a camada afetadas.
 
 -- COMMAND ----------
 
-WITH silver_base AS (
+CREATE OR REPLACE TEMP VIEW vw_reconciliacao_gold AS
+WITH categorias_esperadas AS (
+    SELECT 'food'   AS categoria
+    UNION ALL
+    SELECT 'drug'   AS categoria
+    UNION ALL
+    SELECT 'device' AS categoria
+),
+silver_base AS (
     SELECT categoria, count(*) AS na_silver
     FROM silver.recalls
     GROUP BY categoria
@@ -248,18 +256,55 @@ g_geo AS (
     GROUP BY categoria
 )
 SELECT
-    s.categoria,
-    s.na_silver,
-    m.gold_por_mes,
-    r.gold_por_classificacao,
-    g.gold_por_geografia_empresas,
+    c.categoria,
+    coalesce(s.na_silver, 0)                   AS na_silver,
+    coalesce(m.gold_por_mes, 0)                AS gold_por_mes,
+    coalesce(r.gold_por_classificacao, 0)      AS gold_por_classificacao,
+    coalesce(g.gold_por_geografia_empresas, 0) AS gold_por_geografia_empresas,
     (
-        s.na_silver = m.gold_por_mes
-        AND s.na_silver = r.gold_por_classificacao
-        AND s.na_silver = g.gold_por_geografia_empresas
-    ) AS todas_batem
-FROM silver_base s
-JOIN g_mes   m ON s.categoria = m.categoria
-JOIN g_risco r ON s.categoria = r.categoria
-JOIN g_geo   g ON s.categoria = g.categoria
-ORDER BY s.categoria;
+        coalesce(s.na_silver, 0) > 0
+        AND coalesce(s.na_silver, 0) = coalesce(m.gold_por_mes, 0)
+        AND coalesce(s.na_silver, 0) = coalesce(r.gold_por_classificacao, 0)
+        AND coalesce(s.na_silver, 0) = coalesce(g.gold_por_geografia_empresas, 0)
+    ) AS todas_batem,
+    concat(
+        'categoria=', c.categoria,
+        ' (silver=', coalesce(s.na_silver, 0),
+        ', gold_mes=', coalesce(m.gold_por_mes, 0),
+        ', gold_risco=', coalesce(r.gold_por_classificacao, 0),
+        ', gold_geo=', coalesce(g.gold_por_geografia_empresas, 0), ')'
+    ) AS detalhe_conferencia
+FROM categorias_esperadas c
+LEFT JOIN silver_base s ON c.categoria = s.categoria
+LEFT JOIN g_mes       m ON c.categoria = m.categoria
+LEFT JOIN g_risco     r ON c.categoria = r.categoria
+LEFT JOIN g_geo       g ON c.categoria = g.categoria
+ORDER BY c.categoria;
+
+-- COMMAND ----------
+
+SELECT
+    categoria,
+    na_silver,
+    gold_por_mes,
+    gold_por_classificacao,
+    gold_por_geografia_empresas,
+    todas_batem
+FROM vw_reconciliacao_gold
+ORDER BY categoria;
+
+-- COMMAND ----------
+
+-- Trava bloqueante: interrompe o Job se qualquer categoria estiver ausente ou divergir da Silver
+SELECT
+    assert_true(
+        count(*) = 3 AND count_if(NOT todas_batem) = 0,
+        concat(
+            'FALHA DE RECONCILIAÇÃO GOLD vs SILVER! Divergência detectada em: ',
+            coalesce(
+                concat_ws(' | ', collect_list(CASE WHEN NOT todas_batem THEN detalhe_conferencia END)),
+                'categorias incompletas'
+            )
+        )
+    ) AS reconciliacao_gold_bloqueante_ok
+FROM vw_reconciliacao_gold;
