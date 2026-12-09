@@ -1,13 +1,15 @@
-"""Utilitários de validação, derivação de caminhos, conferência e formatação pt-BR.
+"""Utilitários de validação, derivação de caminhos, snapshots imutáveis e formatação pt-BR.
 
 Este módulo concentra lógica pura e determinística (sem dependência do Spark)
-para garantir testabilidade local com pytest, proteção contra injeção/path traversal
-e padronização de datas e valores no formato brasileiro (pt-BR) nos relatórios.
+para garantir testabilidade local com pytest, proteção contra injeção/path traversal,
+controle de snapshots imutáveis na Landing e padronização de datas e valores no
+formato brasileiro (pt-BR) nos relatórios.
 """
 
 from __future__ import annotations
 
 import calendar
+import hashlib
 import html
 import json
 import re
@@ -53,6 +55,7 @@ MESES_ABREV_PT: dict[int, str] = {
 }
 
 REGEX_IDENTIFICADOR_UC = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
+REGEX_WAREHOUSE_ID = re.compile(r"^[a-zA-Z0-9_-]{4,64}$")
 
 
 def validar_categoria(categoria: str) -> str:
@@ -72,6 +75,14 @@ def validar_catalogo(catalogo: str) -> str:
             f"Nome de catálogo inválido: '{catalogo}'. "
             "Use apenas letras, números e underscore (começando por letra ou underscore)."
         )
+    return valor
+
+
+def validar_warehouse_id(warehouse_id: str) -> str:
+    """Valida o identificador de SQL Warehouse antes de chamadas à CLI/API."""
+    valor = str(warehouse_id).strip()
+    if not REGEX_WAREHOUSE_ID.match(valor):
+        raise ValueError(f"Warehouse ID inválido: '{warehouse_id}'.")
     return valor
 
 
@@ -131,8 +142,73 @@ def montar_filtro_report_date(ano: int, mes: int) -> str:
     return f"report_date:[{inicio} TO {fim}]"
 
 
+def calcular_hash_payload(payload: dict[str, Any]) -> str:
+    """Calcula hash SHA-256 canônico (12 hex chars) do conteúdo relevante da resposta OpenFDA.
+
+    Ordena registros por `recall_number` e chaves em ordem alfabética para que
+    diferenças de ordenação da API não gerem falsos snapshots novos, enquanto
+    qualquer revisão real em um item gera um novo hash.
+    """
+    resultados = payload.get("results", [])
+    ordenados = sorted(
+        resultados,
+        key=lambda item: (
+            str(item.get("recall_number", "")),
+            str(item.get("event_id", "")),
+        ),
+    )
+    estrutura = {
+        "last_updated": payload.get("meta", {}).get("last_updated"),
+        "total": payload.get("meta", {}).get("results", {}).get("total"),
+        "results": ordenados,
+    }
+    canonico = json.dumps(estrutura, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonico.encode("utf-8")).hexdigest()[:12]
+
+
+def pasta_mensal_landing(landing_dir: str, ano: int, mes: int) -> str:
+    """Gera o diretório particionado no estilo Hive (`ano=YYYY/mes=MM`)."""
+    ano_valido = validar_ano(ano)
+    if not (1 <= mes <= 12):
+        raise ValueError(f"Mês inválido: {mes}. Utilize valores entre 1 e 12.")
+    base = landing_dir.rstrip("/")
+    return f"{base}/ano={ano_valido}/mes={mes:02d}"
+
+
+def caminho_snapshot_landing(
+    landing_dir: str,
+    ano: int,
+    mes: int,
+    hash_payload: str,
+    data_coleta: date | str | None = None,
+) -> str:
+    """Gera caminho imutável de snapshot mensal na Landing.
+
+    Formato: `<landing_dir>/ano=YYYY/mes=MM/coleta=YYYY-MM-DD_<hash12>.json`
+    """
+    if not re.match(r"^[0-9a-f]{8,64}$", hash_payload):
+        raise ValueError(f"Hash de payload inválido: '{hash_payload}'.")
+
+    if data_coleta is None:
+        coleta_str = date.today().isoformat()
+    elif isinstance(data_coleta, date):
+        coleta_str = data_coleta.isoformat()
+    else:
+        coleta_str = str(data_coleta).strip()
+        datetime.strptime(coleta_str, "%Y-%m-%d")
+
+    pasta = pasta_mensal_landing(landing_dir, ano, mes)
+    return f"{pasta}/coleta={coleta_str}_{hash_payload}.json"
+
+
+def snapshot_ja_existe(arquivos_existentes: list[str], hash_payload: str) -> bool:
+    """Verifica se a pasta mensal já contém snapshot imutável com o mesmo hash de conteúdo."""
+    sufixo = f"_{hash_payload}.json"
+    return any(str(nome).endswith(sufixo) for nome in arquivos_existentes)
+
+
 def caminho_arquivo_landing(landing_dir: str, ano: int, mes: int) -> str:
-    """Gera caminho determinístico estilo Hive (ano=YYYY/mes=MM.json) na Landing."""
+    """Alias compatível que retorna o caminho particionado `ano=YYYY/mes=MM.json`."""
     ano_valido = validar_ano(ano)
     if not (1 <= mes <= 12):
         raise ValueError(f"Mês inválido: {mes}. Utilize valores entre 1 e 12.")

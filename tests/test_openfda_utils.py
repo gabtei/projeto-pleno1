@@ -5,8 +5,10 @@ from datetime import date, datetime
 import pytest
 
 from src.openfda_utils import (
+    calcular_hash_payload,
     calcular_janela_mensal,
     caminho_arquivo_landing,
+    caminho_snapshot_landing,
     derivar_configuracao_categoria,
     escapar_html,
     formatar_data_br,
@@ -15,12 +17,15 @@ from src.openfda_utils import (
     formatar_mes_ano_br,
     formatar_pct_br,
     montar_filtro_report_date,
+    pasta_mensal_landing,
     serializar_json_seguro_html,
+    snapshot_ja_existe,
     validar_ano,
     validar_catalogo,
     validar_categoria,
     validar_payload_openfda,
     validar_sim_nao,
+    validar_warehouse_id,
 )
 
 
@@ -61,6 +66,13 @@ class TestValidacoesSeguranca:
         assert validar_sim_nao("não", "extrair") is False
         with pytest.raises(ValueError):
             validar_sim_nao("talvez", "extrair")
+
+    def test_validar_warehouse_id(self):
+        assert validar_warehouse_id("abc12345def67890") == "abc12345def67890"
+        with pytest.raises(ValueError):
+            validar_warehouse_id("abc; rm -rf")
+        with pytest.raises(ValueError):
+            validar_warehouse_id("")
 
 
 class TestDerivacaoEExtracao:
@@ -107,6 +119,47 @@ class TestDerivacaoEExtracao:
         payload = {"meta": {"results": {"total": 1001}}, "results": []}
         with pytest.raises(ValueError, match="excede o limite seguro"):
             validar_payload_openfda(payload, limite_maximo=1000)
+
+    def test_snapshots_imutaveis_e_deteccao_de_revisao(self):
+        base = {
+            "meta": {"last_updated": "2026-12-02", "results": {"total": 2}},
+            "results": [
+                {"recall_number": "H-0001-2025", "event_id": "10", "status": "Ongoing"},
+                {"recall_number": "H-0002-2025", "event_id": "11", "status": "Terminated"},
+            ],
+        }
+        mesma_em_outra_ordem = {
+            "meta": {"last_updated": "2026-12-02", "results": {"total": 2}},
+            "results": list(reversed(base["results"])),
+        }
+        revisada_mesma_data = {
+            "meta": {"last_updated": "2026-12-02", "results": {"total": 2}},
+            "results": [
+                {"recall_number": "H-0001-2025", "event_id": "10", "status": "Terminated"},
+                {"recall_number": "H-0002-2025", "event_id": "11", "status": "Terminated"},
+            ],
+        }
+
+        h1 = calcular_hash_payload(base)
+        h2 = calcular_hash_payload(mesma_em_outra_ordem)
+        h3 = calcular_hash_payload(revisada_mesma_data)
+
+        assert h1 == h2
+        assert h1 != h3
+
+        pasta = pasta_mensal_landing("/Volumes/regulacao_fda/bronze/landing/recalls/food", 2025, 7)
+        assert pasta == "/Volumes/regulacao_fda/bronze/landing/recalls/food/ano=2025/mes=07"
+
+        snap1 = caminho_snapshot_landing(
+            "/Volumes/regulacao_fda/bronze/landing/recalls/food",
+            2025,
+            7,
+            h1,
+            data_coleta=date(2026, 12, 9),
+        )
+        assert snap1.endswith(f"/ano=2025/mes=07/coleta=2026-12-09_{h1}.json")
+        assert snapshot_ja_existe([snap1], h1) is True
+        assert snapshot_ja_existe([snap1], h3) is False
 
 
 class TestFormatacaoBrESegurancaHtml:

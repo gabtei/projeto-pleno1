@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>04 · Concentração Geográfica e Exposição Corporativa · Lakehouse Regulatório OpenFDA</title>
+  <title>04 · Localização da Empresa Responsável e Exposição Corporativa · Lakehouse Regulatório OpenFDA</title>
   <style>
 :root {
   --bg: #f4f6f9;
@@ -147,8 +147,8 @@ footer {
     <div class="inner">
       <a class="nav-back" href="./index.html">← Voltar ao Portal de Relatórios</a>
       <p class="eyebrow">Relatório 04 de 05 · Camada Gold</p>
-      <h1>04 · Concentração Geográfica e Exposição Corporativa</h1>
-      <p class="subtitle">Mapeamento dos estados, países e empresas com maior incidência de recalls totais e críticos (Class I).</p>
+      <h1>04 · Localização da Empresa Responsável e Exposição Corporativa</h1>
+      <p class="subtitle">Mapeamento das sedes (país e estado da empresa responsável recalling_firm) e das empresas com maior incidência de recalls Class I.</p>
       <div class="meta-pills"><span class="pill">Fonte: OpenFDA Enforcement API</span><span class="pill">Período: 01/01/2025 a 31/12/2025</span><span class="pill">Atualização FDA: 02/12/2026</span><span class="pill">Catálogo: regulacao_fda</span></div>
     </div>
   </header>
@@ -156,30 +156,36 @@ footer {
     
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Fabricantes nos EUA</div>
+        <div class="kpi-label">Empresas Sediadas nos EUA</div>
         <div class="kpi-value">4.578</div>
-        <div class="kpi-sub">86,5% do total de recalls</div>
+        <div class="kpi-sub">86,5% — localização da empresa responsável</div>
       </div>
       <div class="kpi-card info">
-        <div class="kpi-label">Fabricantes Internacionais</div>
+        <div class="kpi-label">Empresas Sediadas Fora dos EUA</div>
         <div class="kpi-value">712</div>
         <div class="kpi-sub">13,5% (Suécia, Países Baixos, Índia, Reino Unido...)</div>
       </div>
       <div class="kpi-card danger">
-        <div class="kpi-label">Estado Líder em Volume</div>
+        <div class="kpi-label">Estado-Sede Líder (EUA)</div>
         <div class="kpi-value">CA (EUA)</div>
         <div class="kpi-sub">672 recalls · 228 Class I</div>
       </div>
     </div>
 
+    <div class="callout">
+      <strong>Escopo geográfico dos dados:</strong> os campos <code>country</code> e <code>state</code> na OpenFDA indicam a
+      <strong>localização da sede da empresa responsável (<code>recalling_firm</code>)</strong>. A abrangência geográfica de distribuição
+      dos produtos afetados é informada separadamente no campo textual <code>distribution_pattern</code> (preservado na Silver como <code>padrao_distribuicao</code>).
+    </div>
+
     <div class="grid-2">
       <div class="card">
-        <h2>Top 10 Localidades (Estado / Internacional) por Volume</h2>
-        <p class="desc">Comparativo de volume total e ocorrências críticas Class I nas 10 localidades mais expostas.</p>
+        <h2>Top 10 Localizações da Empresa Responsável por Volume</h2>
+        <p class="desc">Estados-sede (EUA) e países internacionais com maior concentração de itens e recalls Class I.</p>
         <div class="chart-box tall"><canvas id="chartGeo"></canvas></div>
       </div>
       <div class="card">
-        <h2>Top 10 Empresas por Recalls Críticos (Class I)</h2>
+        <h2>Top 10 Empresas Responsáveis por Recalls Críticos (Class I)</h2>
         <p class="desc">Empresas com maior concentração de itens classificados no grau mais alto de risco sanitário.</p>
         <div class="chart-box tall"><canvas id="chartEmpresas"></canvas></div>
       </div>
@@ -187,18 +193,18 @@ footer {
 
     <div class="card" style="margin-top:24px">
       <h2>Detalhamento Top 10 Empresas com Maior Exposição Class I (Padrão pt-BR)</h2>
-      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_geografia_e_empresas</code>.</p>
+      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_geografia_e_empresas</code> (sede da empresa responsável).</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Empresa Responsável</th>
               <th>Categoria</th>
-              <th>Localidade</th>
+              <th>Sede (UF · País)</th>
               <th class="num">Total Recalls</th>
               <th class="num">Eventos</th>
               <th class="num">Class I</th>
-              <th class="num">Taxa Encerramento</th>
+              <th class="num">% Status Encerrado (FDA)</th>
             </tr>
           </thead>
           <tbody><tr>

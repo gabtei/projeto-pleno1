@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>03 · Matriz de Risco Sanitário, Iniciativa e SLA Regulatório · Lakehouse Regulatório OpenFDA</title>
+  <title>03 · Matriz de Risco Sanitário, Iniciativa e Intervalos de Relatório · Lakehouse Regulatório OpenFDA</title>
   <style>
 :root {
   --bg: #f4f6f9;
@@ -147,8 +147,8 @@ footer {
     <div class="inner">
       <a class="nav-back" href="./index.html">← Voltar ao Portal de Relatórios</a>
       <p class="eyebrow">Relatório 03 de 05 · Camada Gold</p>
-      <h1>03 · Matriz de Risco Sanitário, Iniciativa e SLA Regulatório</h1>
-      <p class="subtitle">Distribuição por classe de severidade (Class I, II e III), origem da ação regulatória e tempos médios de resposta.</p>
+      <h1>03 · Matriz de Risco Sanitário, Iniciativa e Intervalos de Relatório</h1>
+      <p class="subtitle">Distribuição por classe de severidade (Class I, II e III), origem da ação regulatória e dias entre o início do recall e a emissão do relatório.</p>
       <div class="meta-pills"><span class="pill">Fonte: OpenFDA Enforcement API</span><span class="pill">Período: 01/01/2025 a 31/12/2025</span><span class="pill">Atualização FDA: 02/12/2026</span><span class="pill">Catálogo: regulacao_fda</span></div>
     </div>
   </header>
@@ -179,15 +179,15 @@ footer {
         <div class="chart-box"><canvas id="chartRisco"></canvas></div>
       </div>
       <div class="card">
-        <h2>SLA Médio até o Relatório Oficial (em dias)</h2>
-        <p class="desc">Tempo médio entre o início do recall pela empresa e a publicação oficial pela FDA.</p>
+        <h2>Dias entre Início do Recall e Emissão do Relatório (Média)</h2>
+        <p class="desc">Intervalo médio em dias calculado como <code>datediff(report_date, recall_initiation_date)</code> por categoria e classe.</p>
         <div class="chart-box"><canvas id="chartSla"></canvas></div>
       </div>
     </div>
 
     <div class="card" style="margin-top:24px">
-      <h2>Matriz Completa de Severidade, Iniciativa e SLA (Padrão pt-BR)</h2>
-      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_classificacao_risco</code>.</p>
+      <h2>Matriz de Severidade, Iniciativa e Intervalos em Dias (Padrão pt-BR)</h2>
+      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_classificacao_risco</code>. Os intervalos medem os dias decorridos entre a data de início do recall e a emissão do relatório / data de encerramento publicada pela FDA.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -198,9 +198,9 @@ footer {
               <th class="num">% Categoria</th>
               <th class="num">Voluntários</th>
               <th class="num">Mandatários FDA</th>
-              <th class="num">Média até Reporte</th>
-              <th class="num">Mediana até Reporte</th>
-              <th class="num">Média até Encerramento</th>
+              <th class="num">Média Início → Relatório</th>
+              <th class="num">Mediana Início → Relatório</th>
+              <th class="num">Média Início → Encerramento</th>
             </tr>
           </thead>
           <tbody><tr>
