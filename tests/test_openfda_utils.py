@@ -68,7 +68,7 @@ class TestValidacoesSeguranca:
             validar_sim_nao("talvez", "extrair")
 
     def test_validar_warehouse_id(self):
-        assert validar_warehouse_id("bce0692d86624e5d") == "bce0692d86624e5d"
+        assert validar_warehouse_id("abc12345def67890") == "abc12345def67890"
         with pytest.raises(ValueError):
             validar_warehouse_id("abc; rm -rf")
         with pytest.raises(ValueError):
