@@ -1,13 +1,26 @@
-# 🛡️ Lakehouse Regulatório OpenFDA · Databricks Medallion Pipeline
+# 🛡️ SanitaLake OpenFDA — Inteligência Regulatória de Recalls
+
+> *"Transformando dados públicos de vigilância sanitária em inteligência confiável, auditável e pronta para decisões de risco e compliance."*
 
 [![Databricks Serverless](https://img.shields.io/badge/Databricks-Serverless%20%7C%20DABs-FF3621?style=for-the-badge&logo=databricks&logoColor=white)](https://www.databricks.com/)
 [![Unity Catalog](https://img.shields.io/badge/Unity%20Catalog-Governan%C3%A7a-0F766E?style=for-the-badge)](https://docs.databricks.com/data-governance/unity-catalog/)
 [![Delta Lake](https://img.shields.io/badge/Delta%20Lake-ACID%20%2B%20CDF-00ADD8?style=for-the-badge)](https://delta.io/)
 [![OpenFDA API](https://img.shields.io/badge/Fonte-OpenFDA%20API%20(Sem%20Chave)-1D4ED8?style=for-the-badge)](https://open.fda.gov/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![CI](https://github.com/gabtei/projeto-pleno1/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/gabtei/projeto-pleno1/actions/workflows/ci.yml)
+[![CI](https://github.com/gabtei/projeto-pleno1/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gabtei/projeto-pleno1/actions/workflows/ci.yml)
 
-> **Pipeline Data Lakehouse ponta a ponta (Landing → Bronze → Silver → Gold)** no **Databricks Free Edition (100% Serverless)**, ingerindo dados oficiais de recalls sanitários da **OpenFDA Enforcement API** com governança no **Unity Catalog**, **Data Quality orientado por evidências reais**, **idempotência comprovada (`2º MERGE = 0 linhas`)**, **orquestração via Databricks Asset Bundles (`databricks.yml`)**, **CI/CD com auditoria de cibersegurança** e **5 relatórios HTML interativos em Português/BR**.
+---
+
+## 🔎 Visão Geral do Projeto
+
+O **SanitaLake OpenFDA** é um **Data Lakehouse ponta a ponta (Landing → Bronze → Silver → Gold)** desenvolvido no **Databricks Free Edition (100% Serverless)** para coletar, auditar, qualificar e disponibilizar os dados oficiais de recalls sanitários da **OpenFDA Enforcement API**.
+
+O projeto foi construído sob padrões reais de Engenharia de Dados Pleno:
+- 🏛️ **Governança centralizada** no **Unity Catalog** (`regulacao_fda`) com schemas dedicados por camada e volumes governados (`landing` e `checkpoints`).
+- 🔁 **Idempotência verificável** em todo o ciclo de vida: reprocessar o pipeline gera **0 linhas novas na Bronze** (via Auto Loader) e **0 linhas afetadas no 2º `MERGE` da Silver**.
+- 🧮 **Reconciliação quantitativa 100% exata** em todas as etapas (`API = Landing = Bronze = Silver = Gold = 5.290 recalls`).
+- 🧪 **Data Quality orientado por evidências reais** (5 regras com contagem explícita de violações e decisões documentadas por escrito).
+- ⚙️ **Orquestração como código** via **Databricks Asset Bundles (`databricks.yml`)**, com CI/CD de qualidade/cibersegurança no GitHub Actions e **5 relatórios HTML interativos em Português/BR** publicados via GitHub Pages.
 
 ---
 
@@ -262,3 +275,21 @@ Este repositório foi projetado e auditado sob práticas rigorosas de segurança
 | **8** | Job no Databricks Asset Bundle (`databricks.yml`), `depends_on`, deploy e run verde | ✅ | `pipeline_recalls_fda` com 7 tasks Serverless (`TERMINATED SUCCESS`) |
 | **9** | `README.md` completo com arquitetura, decisões, passo a passo e links dos relatórios | ✅ | Este documento + 5 relatórios HTML interativos em `reports/` |
 | **10** | Segurança / Zero exposição de chaves ou segredos no repositório e histórico Git | ✅ | API sem chave + auditoria automática no GitHub Actions (`ci.yml`) |
+
+---
+
+## 🎓 Competências e Conceitos Praticados
+
+- **🌐 Ingestão de APIs REST & Resiliência:** consumo defensivo da OpenFDA Enforcement API com backoff exponencial (`429`/`5xx`), fail-fast em erros `4xx`, trava anti-carga parcial (`meta.results.total`) e armazenamento imutável byte a byte em pastas no padrão Hive (`ano=YYYY/mes=MM.json`).
+- **🏛️ Databricks Serverless & Unity Catalog:** provisionamento idempotente de catálogo, schemas (`bronze`, `silver`, `gold`), volumes governados (`landing` e `checkpoints`), `COMMENT` em tabelas/colunas, chave primária declarativa e linhagem automática.
+- **🥉🥈🥇 Arquitetura Medalhão & Delta Lake:** ingestão incremental com **Auto Loader (`cloudFiles` + `availableNow=True`)**, isolamento de checkpoints, evolução segura de schema opcional (`schemaHints`), **Change Data Feed (`CDF`)**, `DESCRIBE HISTORY`, `RESTORE TABLE` e `MERGE INTO` idempotente com condição de versão.
+- **🧪 Engenharia de Data Quality:** profiling real antes de criar regras, distinção entre anomalia real (`DQ-4`) e dados legítimos ("anti-palpite"), ações formais por regra (bloqueio vs. normalização/marcação) e reconciliação quantitativa ponta a ponta.
+- **⚙️ Orquestração & Infraestrutura como Código (DABs):** definição declarativa de Jobs e DAGs em `databricks.yml`, hierarquia de parâmetros (`Job parameters` vs. `base_parameters`), prevenção de `ConcurrentAppendException` via `depends_on` e validação estrita (`bundle validate --strict`).
+- **🔒 Engenharia de Software, CI/CD & Cibersegurança:** testes unitários com `pytest`, linting/formatação com `ruff`, proteção contra SQL Injection, Path Traversal e XSS, workflows no GitHub Actions (`ci.yml` e `pages.yml`), branching (`develop` → PR `main`) e entrega visual de relatórios HTML em padrão pt-BR.
+
+---
+
+## 👤 Autor
+
+- **Desenvolvedor:** Gabriel Teixeira
+- **Trilha:** Desafio Engenheiro de Dados Pleno (API | Databricks | Medalhão | Unity Catalog | Delta Lake | Bundle | CI/CD)
