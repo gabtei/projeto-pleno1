@@ -1,0 +1,56 @@
+# =============================================================================
+# Pasta local (rascunhos, especificacoes internas e arquivos fora do GitHub)
+# =============================================================================
+local/
+esboço.txt
+spec_proj_pleno.md
+
+# =============================================================================
+# Databricks CLI, Asset Bundles e credenciais (NUNCA versionar)
+# =============================================================================
+.databricks/
+*.databrickscfg
+.databrickscfg
+variable-overrides.json
+
+# =============================================================================
+# Segredos, variaveis de ambiente e chaves
+# =============================================================================
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.token
+*secret*
+*credentials*
+
+# =============================================================================
+# Python, ambientes virtuais e caches de testes/linters
+# =============================================================================
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# =============================================================================
+# IDEs e Sistema Operacional
+# =============================================================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
