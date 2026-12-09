@@ -1,14 +1,17 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 02 · Camada Silver — Contrato, Data Quality Real e MERGE Idempotente
+# MAGIC # 02 · Camada Silver — Contrato, Data Quality Real, Proveniência e MERGE com Hash
 # MAGIC
-# MAGIC Este notebook transforma os dados brutos da camada **Bronze** (`bronze.<categoria>_raw`) na tabela unificada e confiável **`silver.recalls`**, cumprindo cinco contratos fundamentais:
+# MAGIC Este notebook transforma os snapshots imutáveis da camada **Bronze** (`bronze.<categoria>_raw`) na tabela unificada e confiável **`silver.recalls`**, cumprindo cinco contratos fundamentais:
 # MAGIC
-# MAGIC 1. **Contrato Explícito (`CREATE TABLE IF NOT EXISTS`):** schema declarado manualmente com tipos corretos, `COMMENT` em Português/BR em todas as colunas, chave primária informativa `PRIMARY KEY (categoria, numero_recall)` e **Change Data Feed (`delta.enableChangeDataFeed = true`)**.
-# MAGIC 2. **Grão Definido:** `1 linha = 1 item/número de recall` por categoria (`categoria`, `numero_recall`). Na OpenFDA, um mesmo `id_evento` (`event_id`) pode agrupar dezenas de produtos/lotes diferentes, cada um com seu `numero_recall` único.
-# MAGIC 3. **Decisão de Escopo Explícita:** mantemos 100% dos recalls válidos das três categorias (`food`, `drug`, `device`), em todos os status (`Ongoing`, `Completed`, `Terminated`) e origens geográficas (EUA e Internacional), exibindo as contagens antes e depois.
-# MAGIC 4. **Data Quality Baseado nos Dados Reais (5 Regras):** cada regra contabiliza exatamente quantas linhas a violam e aplica uma ação formalizada por escrito (falhar o Job vs. normalizar/marcar).
-# MAGIC 5. **Idempotência via `MERGE INTO` com Condição de Versão (`atualizado_em`):** novos recalls são inseridos, revisões mais novas atualizam o registro existente e reprocessamentos sem novidade alteram exatamente **0 linhas**.
+# MAGIC 1. **Contrato Explícito (`CREATE TABLE IF NOT EXISTS`):** schema declarado manualmente com tipos corretos, `COMMENT` em Português/BR em todas as colunas, `PRIMARY KEY (categoria, numero_recall)` e **Change Data Feed (`delta.enableChangeDataFeed = true`)**.
+# MAGIC 2. **Grão Definido:** `1 linha = 1 item/número de recall` por categoria (`categoria`, `numero_recall`). Na OpenFDA, um mesmo `id_evento` (`event_id`) pode agrupar múltiplos produtos/lotes, cada um com seu `numero_recall` único.
+# MAGIC 3. **Decisão de Escopo Explícita:** mantemos 100% dos recalls válidos das três categorias (`food`, `drug`, `device`), em todos os status publicados pela FDA e origens geográficas (EUA e Internacional).
+# MAGIC 4. **Data Quality Baseado nos Dados Reais (5 Regras):** cada regra contabiliza exatamente quantas linhas a violam e aplica uma ação formalizada por escrito.
+# MAGIC 5. **Idempotência e Captura de Revisões via `MERGE INTO` com `hash_conteudo` + Ordem de Snapshots:**
+# MAGIC    - Novos recalls são inseridos;
+# MAGIC    - Revisões reais da FDA em meses já carregados (mesmo que mantenham a mesma data `meta.last_updated`) são detectadas via `hash_conteudo` + proveniência do snapshot (`coleta_em`, `_ingerido_em`) e atualizadas sem perder o histórico;
+# MAGIC    - Reprocessamentos sem novidade ou snapshots antigos nunca alteram a Silver (**2º `MERGE` = 0 linhas afetadas**).
 
 # COMMAND ----------
 
@@ -69,34 +72,36 @@ spark.sql(
         categoria               STRING      NOT NULL COMMENT 'Categoria regulatória OpenFDA (food, drug, device). Parte da chave primária.',
         numero_recall           STRING      NOT NULL COMMENT 'Identificador oficial único do item de recall dentro da categoria (recall_number). Parte da chave primária.',
         id_evento               STRING               COMMENT 'Identificador do evento de recall (event_id). Um mesmo evento pode agrupar múltiplos numero_recall.',
-        status_recall           STRING               COMMENT 'Situação do recall no ciclo de vida regulatório (Ongoing, Completed, Terminated, Pending).',
+        status_recall           STRING               COMMENT 'Status publicado pela FDA no Enforcement Report (Ongoing, Completed, Terminated, Pending). Segundo a OpenFDA, pode permanecer inalterado após a classificação.',
         classificacao_risco     STRING               COMMENT 'Classificação oficial de severidade sanitária FDA (Class I, Class II, Class III, Not Yet Classified).',
         tipo_produto            STRING               COMMENT 'Tipo de produto informado pela FDA (Food, Drugs, Devices).',
         origem_iniciativa       STRING               COMMENT 'Origem da iniciativa do recall (Voluntary: Firm initiated, FDA Mandated ou Não Informado).',
-        empresa_responsavel     STRING               COMMENT 'Nome da empresa fabricante ou distribuidora responsável pelo recall.',
-        pais                    STRING               COMMENT 'País sede da empresa responsável pelo recall.',
-        estado                  STRING               COMMENT 'Estado/UF da empresa responsável (legitimamente nulo para empresas fora dos EUA).',
-        cidade                  STRING               COMMENT 'Cidade sede da empresa responsável.',
-        eh_eua                  BOOLEAN     NOT NULL COMMENT 'Indicador booleano: true quando a empresa responsável está sediada nos Estados Unidos.',
+        empresa_responsavel     STRING               COMMENT 'Nome da empresa fabricante ou distribuidora responsável pelo recall (recalling_firm).',
+        pais                    STRING               COMMENT 'País sede da empresa responsável pelo recall (não representa a área de distribuição do produto).',
+        estado                  STRING               COMMENT 'Estado/UF da sede da empresa responsável (legitimamente nulo para empresas fora dos EUA).',
+        cidade                  STRING               COMMENT 'Cidade sede da empresa responsável pelo recall.',
+        eh_eua                  BOOLEAN     NOT NULL COMMENT 'Indicador booleano: true quando a sede da empresa responsável está nos Estados Unidos.',
         motivo_recall           STRING               COMMENT 'Descrição técnica da causa sanitária ou regulatória que motivou o recall.',
         descricao_produto       STRING               COMMENT 'Descrição comercial e técnica do produto afetado.',
         quantidade_produto      STRING               COMMENT 'Volume/quantidade de produto afetado reportado em texto livre.',
-        padrao_distribuicao     STRING               COMMENT 'Abrangência geográfica da distribuição dos lotes afetados.',
+        padrao_distribuicao     STRING               COMMENT 'Abrangência geográfica da distribuição dos produtos/lotes afetados (distribution_pattern).',
         notificacao_inicial     STRING               COMMENT 'Meio utilizado pela empresa na notificação inicial aos clientes/distribuidores.',
-        data_inicio_recall      DATE                 COMMENT 'Data em que a empresa iniciou o processo de recall.',
-        data_classificacao      DATE                 COMMENT 'Data em que o centro regulatório da FDA classificou o risco.',
-        data_relatorio          DATE                 COMMENT 'Data de publicação no Enforcement Report semanal da FDA.',
-        data_encerramento       DATE                 COMMENT 'Data de encerramento oficial do recall pela FDA (nula enquanto em aberto).',
-        ano_relatorio           INT                  COMMENT 'Ano da data do relatório oficial da FDA (facilita filtros e análises temporais).',
-        mes_relatorio           INT                  COMMENT 'Mês (1 a 12) da data do relatório oficial da FDA.',
-        dias_ate_relatorio      INT                  COMMENT 'Prazo em dias entre o início do recall e sua publicação no Enforcement Report.',
-        dias_ate_encerramento   INT                  COMMENT 'Duração total em dias entre o início e o encerramento oficial do recall.',
+        data_inicio_recall      DATE                 COMMENT 'Data em que a empresa iniciou o processo de recall (recall_initiation_date).',
+        data_classificacao      DATE                 COMMENT 'Data em que o centro regulatório da FDA classificou o risco (center_classification_date).',
+        data_relatorio          DATE                 COMMENT 'Data de emissão no Enforcement Report semanal da FDA (report_date).',
+        data_encerramento       DATE                 COMMENT 'Data de encerramento publicada pela FDA (termination_date; nula quando não informada).',
+        ano_relatorio           INT                  COMMENT 'Ano de emissão do relatório oficial da FDA.',
+        mes_relatorio           INT                  COMMENT 'Mês (1 a 12) de emissão do relatório oficial da FDA.',
+        dias_ate_relatorio      INT                  COMMENT 'Intervalo em dias entre a data de início do recall e a data de emissão do relatório oficial da FDA.',
+        dias_ate_encerramento   INT                  COMMENT 'Intervalo em dias entre o início do recall e a data de encerramento publicada pela FDA.',
         data_atualizacao_api    DATE                 COMMENT 'Data da última atualização do dataset reportada em meta.last_updated.',
-        atualizado_em           DATE        NOT NULL COMMENT 'Chave temporal de versão usada na condição do MERGE para garantir idempotência.',
+        atualizado_em           DATE        NOT NULL COMMENT 'Marco temporal mais recente do registro usado na ordenação de versões.',
+        coleta_em               DATE        NOT NULL COMMENT 'Data de coleta do snapshot imutável na Landing (proveniência).',
+        hash_conteudo           STRING      NOT NULL COMMENT 'Hash SHA-256 dos campos de negócio relevantes do item, usado para detectar revisões mesmo na mesma data.',
         dq_flag_alerta          BOOLEAN     NOT NULL COMMENT 'True quando o registro acionou ao menos uma regra de Data Quality não bloqueante.',
         dq_motivos_alerta       STRING               COMMENT 'Descrição das regras de Data Quality não bloqueantes acionadas pelo registro.',
-        _arquivo_origem         STRING               COMMENT 'Caminho do arquivo JSON na Landing que originou esta versão do registro.',
-        _ingerido_em            TIMESTAMP            COMMENT 'Timestamp UTC de ingestão do arquivo na camada Bronze.',
+        _arquivo_origem         STRING               COMMENT 'Caminho do snapshot JSON imutável na Landing que originou esta versão do registro.',
+        _ingerido_em            TIMESTAMP            COMMENT 'Timestamp UTC de ingestão do snapshot na camada Bronze.',
         _processado_silver_em   TIMESTAMP   NOT NULL COMMENT 'Timestamp UTC do processamento na camada Silver.',
         CONSTRAINT pk_silver_recalls PRIMARY KEY (categoria, numero_recall)
     )
@@ -113,24 +118,33 @@ spark.sql(
 
 # MAGIC %md
 # MAGIC ## 2. Explosão do Array `results` e Normalização Tipada
-# MAGIC
-# MAGIC > **Tratamento defensivo de schema opcional:** em meses de `device` onde nenhum recall foi encerrado, a OpenFDA omite a chave `termination_date` no JSON. Verificamos dinamicamente os campos existentes no struct antes de selecioná-los para evitar `UNRESOLVED_COLUMN`.
 
 # COMMAND ----------
 
 df_bronze = spark.table(TABELA_BRONZE)
-total_arquivos_bronze = df_bronze.count()
+total_snapshots_bronze = df_bronze.count()
+
+colunas_bronze = set(df_bronze.columns)
+col_coleta = (
+    F.col("_coleta_em").cast("date")
+    if "_coleta_em" in colunas_bronze
+    else F.to_date(F.col("_ingerido_em"))
+)
 
 df_explodido = df_bronze.select(
     F.col("_categoria").alias("categoria"),
     F.col("meta.last_updated").alias("meta_last_updated"),
+    col_coleta.alias("coleta_em"),
     F.col("_arquivo_origem"),
     F.col("_ingerido_em"),
     F.explode("results").alias("r"),
 )
 
 total_explodido_bronze = df_explodido.count()
-print(f"Bronze ({TABELA_BRONZE}): {total_arquivos_bronze} arquivos -> {total_explodido_bronze:,} recalls explodidos".replace(",", "."))
+print(
+    f"Bronze ({TABELA_BRONZE}): {total_snapshots_bronze} snapshot(s) -> "
+    f"{total_explodido_bronze:,} linhas explodidas".replace(",", ".")
+)
 
 campos_struct_r = set(df_explodido.schema["r"].dataType.fieldNames())
 
@@ -170,6 +184,7 @@ df_tipado = (
         F.to_date(texto_limpo(campo_r("report_date")), "yyyyMMdd").alias("data_relatorio"),
         F.to_date(texto_limpo(campo_r("termination_date")), "yyyyMMdd").alias("data_encerramento"),
         F.to_date(F.col("meta_last_updated").cast("string"), "yyyy-MM-dd").alias("data_atualizacao_api"),
+        F.col("coleta_em"),
         F.col("_arquivo_origem"),
         F.col("_ingerido_em"),
     )
@@ -192,7 +207,7 @@ df_tipado = (
             ),
             F.col("data_relatorio"),
             F.col("data_atualizacao_api"),
-            F.current_date(),
+            F.col("coleta_em"),
         ),
     )
 )
@@ -200,33 +215,16 @@ df_tipado = (
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3. Decisão de Escopo Documentada (Antes da Deduplicação e MERGE)
+# MAGIC ## 3. Decisão de Escopo e Deduplicação por Ordem de Snapshot
 # MAGIC
-# MAGIC **Decisão formal:** a Silver **mantém 100% dos registros de recalls válidos** da categoria (todos os status `Ongoing`, `Completed`, `Terminated` e tanto empresas dos EUA quanto internacionais). Filtrar recalls ainda em aberto ou fabricantes estrangeiros na Silver destruiria análises de risco ativo e cadeia de suprimentos global; qualquer recorte específico fica explícito nas consultas da camada Gold.
-
-# COMMAND ----------
-
-display(
-    df_tipado.groupBy("categoria", "status_recall", "classificacao_risco", "eh_eua")
-    .agg(
-        F.count("*").alias("total_recalls"),
-        F.countDistinct("id_evento").alias("eventos_distintos"),
-    )
-    .orderBy("categoria", F.desc("total_recalls"))
-)
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 4. Deduplicação Determinística Pré-MERGE
-# MAGIC
-# MAGIC Garante estritamente **1 linha por `(categoria, numero_recall)`** antes do `MERGE` (evitando `DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE`), mantendo sempre a versão mais recente por `(atualizado_em DESC, _ingerido_em DESC, _arquivo_origem DESC)`.
+# MAGIC **Decisão formal:** a Silver **mantém 100% dos recalls válidos** (todos os status publicados pela FDA e sedes de empresas nos EUA e fora dos EUA). Quando existem múltiplos snapshots históricos de um mesmo mês na Bronze, a janela mantém estritamente o registro do **snapshot mais recente** (`coleta_em DESC, _ingerido_em DESC, atualizado_em DESC, _arquivo_origem DESC`).
 
 # COMMAND ----------
 
 janela_dedup = Window.partitionBy("categoria", "numero_recall").orderBy(
-    F.col("atualizado_em").desc(),
+    F.col("coleta_em").desc(),
     F.col("_ingerido_em").desc(),
+    F.col("atualizado_em").desc(),
     F.col("_arquivo_origem").desc(),
 )
 
@@ -237,23 +235,26 @@ df_dedup = (
 )
 
 total_pos_dedup = df_dedup.count()
-duplicatas_removidas = total_explodido_bronze - total_pos_dedup
+versoes_anteriores_descartadas = total_explodido_bronze - total_pos_dedup
 print(
-    f"Deduplicação ({CATEGORIA}): entrada={total_explodido_bronze:,} | "
-    f"saída={total_pos_dedup:,} | duplicatas removidas={duplicatas_removidas}".replace(",", ".")
+    f"Deduplicação por snapshot mais recente ({CATEGORIA}): "
+    f"entrada={total_explodido_bronze:,} | chaves únicas={total_pos_dedup:,} | "
+    f"versões históricas anteriores ignoradas={versoes_anteriores_descartadas}".replace(",", ".")
+)
+
+display(
+    df_dedup.groupBy("categoria", "status_recall", "classificacao_risco", "eh_eua")
+    .agg(
+        F.count("*").alias("total_recalls"),
+        F.countDistinct("id_evento").alias("eventos_distintos"),
+    )
+    .orderBy("categoria", F.desc("total_recalls"))
 )
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 5. Data Quality Baseado nos Dados Reais (5 Regras Auditáveis)
-# MAGIC
-# MAGIC Todas as regras abaixo foram desenhadas a partir do profiling real dos dados de 2025 da OpenFDA (e não por palpite):
-# MAGIC - **DQ-1 (Bloqueante):** chave primária `(categoria, numero_recall)` sem nulos e sem duplicidade.
-# MAGIC - **DQ-2 (Bloqueante):** `classificacao_risco` dentro do domínio oficial da FDA (`Class I`, `Class II`, `Class III`, `Not Yet Classified`).
-# MAGIC - **DQ-3 (Marcação + Retenção):** coerência cronológica — nenhuma data no futuro (`<= current_date()`), `data_inicio_recall <= data_relatorio`, e quando encerrado, `data_encerramento >= data_inicio_recall`. *(Obs.: `data_inicio_recall` em 2024 para relatórios de 2025 é dado legítimo, não erro!)*
-# MAGIC - **DQ-4 (Normalização + Marcação):** `origem_iniciativa` (`voluntary_mandated`) preenchida — valores vazios são normalizados para `'Não Informado'` e marcados em `dq_flag_alerta = true` sem perder o recall.
-# MAGIC - **DQ-5 (Marcação Condicional — Anti-Palpite):** `estado` preenchido **apenas quando `eh_eua = true`**. Empresas internacionais (Nova Zelândia, Alemanha, Canadá etc.) sem `estado` são **dado bom**, não erro!
+# MAGIC ## 4. Data Quality Baseado nos Dados Reais (5 Regras Auditáveis) + `hash_conteudo`
 
 # COMMAND ----------
 
@@ -285,6 +286,31 @@ df_avaliado = (
     df_dedup.withColumn(
         "origem_iniciativa",
         F.coalesce(F.col("origem_iniciativa_bruta"), F.lit("Não Informado")),
+    )
+    .withColumn(
+        "hash_conteudo",
+        F.sha2(
+            F.concat_ws(
+                "|",
+                F.coalesce(F.col("id_evento"), F.lit("")),
+                F.coalesce(F.col("status_recall"), F.lit("")),
+                F.coalesce(F.col("classificacao_risco"), F.lit("")),
+                F.coalesce(F.col("origem_iniciativa"), F.lit("")),
+                F.coalesce(F.col("empresa_responsavel"), F.lit("")),
+                F.coalesce(F.col("pais"), F.lit("")),
+                F.coalesce(F.col("estado"), F.lit("")),
+                F.coalesce(F.col("cidade"), F.lit("")),
+                F.coalesce(F.col("motivo_recall"), F.lit("")),
+                F.coalesce(F.col("descricao_produto"), F.lit("")),
+                F.coalesce(F.col("quantidade_produto"), F.lit("")),
+                F.coalesce(F.col("padrao_distribuicao"), F.lit("")),
+                F.coalesce(F.col("data_inicio_recall").cast("string"), F.lit("")),
+                F.coalesce(F.col("data_classificacao").cast("string"), F.lit("")),
+                F.coalesce(F.col("data_relatorio").cast("string"), F.lit("")),
+                F.coalesce(F.col("data_encerramento").cast("string"), F.lit("")),
+            ),
+            256,
+        ),
     )
     .withColumn(
         "_lista_alertas_dq",
@@ -396,9 +422,12 @@ if int(contagens_dq.viol_dq2) > 0:
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6. Validação de Contrato de Colunas e `MERGE INTO` Idempotente
+# MAGIC ## 5. Validação de Contrato de Colunas e `MERGE INTO` com `hash_conteudo` + Ordem de Snapshots
 # MAGIC
-# MAGIC Garantimos que o DataFrame de origem respeite exatamente as colunas da tabela destino antes de executar o `MERGE` protegido por versão (`s.atualizado_em > t.atualizado_em`).
+# MAGIC A condição do `MERGE` garante três propriedades simultâneas:
+# MAGIC 1. **Captura revisões reais mesmo mantendo a mesma data:** se um snapshot mais recente (`coleta_em > t.coleta_em` ou mesmo dia com `_ingerido_em > t._ingerido_em`) alterar qualquer campo relevante (`s.hash_conteudo <> t.hash_conteudo`), apenas os registros modificados são atualizados;
+# MAGIC 2. **Proteção contra sobrescrita pelo passado:** reprocessar um snapshot antigo nunca sobrescreve uma versão mais nova;
+# MAGIC 3. **Idempotência estrita:** repetir a mesma carga sem alterações retorna exatamente **0 linhas inseridas e 0 linhas atualizadas**.
 
 # COMMAND ----------
 
@@ -407,7 +436,7 @@ df_origem_final = df_avaliado.select(*colunas_contrato)
 
 
 def executar_merge_silver(df_origem: DataFrame, categoria: str) -> DataFrame:
-    """Executa MERGE idempotente na Silver restrito à categoria informada."""
+    """Executa MERGE idempotente na Silver usando hash_conteudo e ordem temporal dos snapshots."""
     df_origem.createOrReplaceTempView("origem_recalls_silver")
     return spark.sql(
         f"""
@@ -416,8 +445,11 @@ def executar_merge_silver(df_origem: DataFrame, categoria: str) -> DataFrame:
         ON t.categoria = '{categoria}'
            AND t.categoria = s.categoria
            AND t.numero_recall = s.numero_recall
-        WHEN MATCHED
-           AND s.atualizado_em > t.atualizado_em
+        WHEN MATCHED AND (
+           (s.atualizado_em > t.atualizado_em AND s.hash_conteudo <> t.hash_conteudo)
+           OR (s.coleta_em > t.coleta_em AND s.hash_conteudo <> t.hash_conteudo)
+           OR (s.coleta_em = t.coleta_em AND s._ingerido_em > t._ingerido_em AND s.hash_conteudo <> t.hash_conteudo)
+        )
            THEN UPDATE SET *
         WHEN NOT MATCHED
            THEN INSERT *
@@ -439,13 +471,14 @@ display(df_metricas_merge)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 7. Demonstração Interativa de Revisão, Change Data Feed e `RESTORE TABLE` (Opcional)
+# MAGIC ## 6. Teste de Aceitação Interativo de Revisão na Mesma Data (Opcional)
 # MAGIC
-# MAGIC Quando executado no Job automatizado, `simular_revisao = nao`. Em modo interativo (`simular_revisao = sim`), esta célula comprova:
-# MAGIC 1. Uma revisão futura mais nova atualiza exatamente **1 linha**;
-# MAGIC 2. O **Change Data Feed** registra `update_preimage` (antes) e `update_postimage` (depois);
-# MAGIC 3. Reprocessar a Bronze antiga após a revisão mexe em **0 linhas** (o passado nunca sobrescreve o presente);
-# MAGIC 4. O `RESTORE TABLE` devolve a tabela exatamente à versão original sem perder a auditoria.
+# MAGIC Quando `simular_revisao = sim` (uso interativo), demonstra o teste de aceitação completo:
+# MAGIC 1. Altera 1 item **mantendo a mesma `atualizado_em` e `coleta_em`**, mas com novo `_ingerido_em` e novo `hash_conteudo` → `MERGE` atualiza exatamente **1 linha**;
+# MAGIC 2. Lê o Change Data Feed (`table_changes`);
+# MAGIC 3. Repete o mesmo lote revisado → **`0` inserções e `0` atualizações**;
+# MAGIC 4. Reprocessa o lote antigo da Bronze → **`0` atualizações** (passado não sobrescreve presente);
+# MAGIC 5. Executa `RESTORE TABLE` devolvendo a tabela exatamente ao dado oficial da FDA.
 
 # COMMAND ----------
 
@@ -453,29 +486,33 @@ if SIMULAR_REVISAO:
     versao_antes = spark.sql(f"DESCRIBE HISTORY {TABELA_SILVER}").first().version
     print(f"Simulação ativada. Versão original anotada: {versao_antes}")
 
-    df_exemplo = df_origem_final.limit(1).withColumn(
-        "atualizado_em", F.date_add(F.col("atualizado_em"), 1)
-    ).withColumn(
-        "status_recall", F.lit("Terminated")
+    df_revisado = (
+        df_origem_final.limit(1)
+        .withColumn("status_recall", F.lit("Terminated"))
+        .withColumn("_ingerido_em", F.expr("_ingerido_em + INTERVAL 1 SECOND"))
+        .withColumn("hash_conteudo", F.sha2(F.concat_ws("|", F.col("hash_conteudo"), F.lit("revisao")), 256))
     )
-    print("1) Aplicando revisão simulada (+1 dia em atualizado_em)...")
-    display(executar_merge_silver(df_exemplo, CATEGORIA))
+    print("1) Aplicando revisão de 1 item na mesma data (novo hash_conteudo)...")
+    display(executar_merge_silver(df_revisado, CATEGORIA))
 
     versao_pos_revisao = spark.sql(f"DESCRIBE HISTORY {TABELA_SILVER}").first().version
     print("2) Lendo Change Data Feed (antes vs. depois)...")
     display(
         spark.sql(
             f"""
-            SELECT _change_type, categoria, numero_recall, status_recall, atualizado_em
+            SELECT _change_type, categoria, numero_recall, status_recall, coleta_em, hash_conteudo
             FROM table_changes('{TABELA_SILVER}', {versao_pos_revisao})
             """
         )
     )
 
-    print("3) Reprocessando Bronze original (passado não pode sobrescrever o presente -> 0 linhas)...")
+    print("3) Repetindo exatamente o mesmo lote revisado (esperado: 0 inserções, 0 atualizações)...")
+    display(executar_merge_silver(df_revisado, CATEGORIA))
+
+    print("4) Reprocessando snapshot antigo da Bronze (passado não sobrescreve presente -> 0 linhas)...")
     display(executar_merge_silver(df_origem_final, CATEGORIA))
 
-    print(f"4) Restaurando tabela para a versão original {versao_antes}...")
+    print(f"5) Restaurando tabela para a versão original {versao_antes}...")
     spark.sql(f"RESTORE TABLE {TABELA_SILVER} TO VERSION AS OF {versao_antes}")
 else:
     print("Simulação de revisão desligada (simular_revisao=nao).")
@@ -483,26 +520,39 @@ else:
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 8. Conferência Final SQL: Silver vs. Bronze
+# MAGIC ## 7. Conferência Final SQL: Silver vs. Snapshot Mais Recente da Bronze
 
 # COMMAND ----------
 
 df_conferencia_silver = spark.sql(
     f"""
-    WITH bronze_totais AS (
+    WITH bronze_ultimo_snapshot AS (
         SELECT
-            _categoria          AS categoria,
-            sum(size(results))  AS registros_na_bronze
+            _categoria,
+            ano,
+            mes,
+            size(results) AS registros_mes,
+            row_number() OVER (
+                PARTITION BY _categoria, ano, mes
+                ORDER BY _coleta_em DESC, _ingerido_em DESC, _arquivo_origem DESC
+            ) AS ordem_snapshot
         FROM {TABELA_BRONZE}
+    ),
+    bronze_totais AS (
+        SELECT
+            _categoria         AS categoria,
+            sum(registros_mes) AS registros_na_bronze
+        FROM bronze_ultimo_snapshot
+        WHERE ordem_snapshot = 1
         GROUP BY _categoria
     ),
     silver_totais AS (
         SELECT
             categoria,
-            count(*)                                    AS linhas_na_silver,
-            count(DISTINCT numero_recall)               AS chaves_distintas_silver,
-            count_if(numero_recall IS NULL)             AS chaves_nulas,
-            count_if(dq_flag_alerta)                    AS linhas_com_alerta_dq
+            count(*)                        AS linhas_na_silver,
+            count(DISTINCT numero_recall)   AS chaves_distintas_silver,
+            count_if(numero_recall IS NULL) AS chaves_nulas,
+            count_if(dq_flag_alerta)        AS linhas_com_alerta_dq
         FROM {TABELA_SILVER}
         WHERE categoria = '{CATEGORIA}'
         GROUP BY categoria
