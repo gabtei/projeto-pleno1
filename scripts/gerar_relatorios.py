@@ -295,14 +295,14 @@ def gerar_relatorio_01(dados: dict[str, Any], pills: list[str]) -> str:
         <div class="kpi-sub">{formatar_pct_br(pct_c1)} do total — risco grave à saúde</div>
       </div>
       <div class="kpi-card info">
-        <div class="kpi-label">Recalls Encerrados</div>
+        <div class="kpi-label">Status Publicado: Encerrado</div>
         <div class="kpi-value">{formatar_inteiro_br(total_enc)}</div>
-        <div class="kpi-sub">Taxa global de encerramento: {formatar_pct_br(pct_enc)}</div>
+        <div class="kpi-sub">Terminated / Completed publicados pela FDA ({formatar_pct_br(pct_enc)})</div>
       </div>
       <div class="kpi-card warn">
-        <div class="kpi-label">Recalls em Aberto (Ongoing)</div>
+        <div class="kpi-label">Status Publicado: Ongoing</div>
         <div class="kpi-value">{formatar_inteiro_br(_int(meta["total_em_aberto"]))}</div>
-        <div class="kpi-sub">Monitoramento ativo na cadeia sanitária</div>
+        <div class="kpi-sub">Status publicado pela FDA (pode permanecer inalterado após a classificação)</div>
       </div>
     </div>
 
@@ -310,7 +310,8 @@ def gerar_relatorio_01(dados: dict[str, Any], pills: list[str]) -> str:
       <strong>Principais achados executivos:</strong> Em 2025, <strong>Dispositivos Médicos</strong> responderam por
       <strong>{formatar_pct_br(resumo_cat[0]["participacao"])}</strong> do volume total de recalls ({formatar_inteiro_br(resumo_cat[0]["total"])} itens),
       enquanto <strong>Alimentos</strong> concentraram a maior severidade crítica: quase metade dos recalls alimentícios
-      (<strong>47,8%</strong>) foi classificada como <strong>Class I</strong>, mas com altíssima taxa de encerramento rápido (<strong>91,7%</strong>).
+      (<strong>47,8%</strong>) foi classificada como <strong>Class I</strong>, com <strong>91,7%</strong> apresentando status publicado pela FDA como <code>Terminated</code>/<code>Completed</code>.
+      <em>Nota metodológica:</em> segundo a OpenFDA, o campo <code>status</code> publicado pela FDA pode permanecer como <code>Ongoing</code> após a classificação inicial.
     </div>
 
     <div class="grid-2">
@@ -320,8 +321,8 @@ def gerar_relatorio_01(dados: dict[str, Any], pills: list[str]) -> str:
         <div class="chart-box"><canvas id="chartRosca"></canvas></div>
       </div>
       <div class="card">
-        <h2>Total de Recalls vs. Recalls Críticos (Class I) e Encerrados</h2>
-        <p class="desc">Comparação direta entre volume, criticidade e velocidade de encerramento por categoria.</p>
+        <h2>Total de Recalls vs. Críticos (Class I) e Status Publicado Encerrado</h2>
+        <p class="desc">Comparação direta entre volume, criticidade e status publicado pela FDA por categoria.</p>
         <div class="chart-box"><canvas id="chartBarras"></canvas></div>
       </div>
     </div>
@@ -339,8 +340,8 @@ def gerar_relatorio_01(dados: dict[str, Any], pills: list[str]) -> str:
               <th class="num">Eventos Distintos</th>
               <th class="num">Class I</th>
               <th class="num">% Class I</th>
-              <th class="num">Em Aberto</th>
-              <th class="num">Taxa Encerramento</th>
+              <th class="num">Status Ongoing (FDA)</th>
+              <th class="num">% Status Encerrado (FDA)</th>
             </tr>
           </thead>
           <tbody>{linhas_tabela}</tbody>
@@ -596,15 +597,15 @@ def gerar_relatorio_03(dados: dict[str, Any], pills: list[str]) -> str:
         <div class="chart-box"><canvas id="chartRisco"></canvas></div>
       </div>
       <div class="card">
-        <h2>SLA Médio até o Relatório Oficial (em dias)</h2>
-        <p class="desc">Tempo médio entre o início do recall pela empresa e a publicação oficial pela FDA.</p>
+        <h2>Dias entre Início do Recall e Emissão do Relatório (Média)</h2>
+        <p class="desc">Intervalo médio em dias calculado como <code>datediff(report_date, recall_initiation_date)</code> por categoria e classe.</p>
         <div class="chart-box"><canvas id="chartSla"></canvas></div>
       </div>
     </div>
 
     <div class="card" style="margin-top:24px">
-      <h2>Matriz Completa de Severidade, Iniciativa e SLA (Padrão pt-BR)</h2>
-      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_classificacao_risco</code>.</p>
+      <h2>Matriz de Severidade, Iniciativa e Intervalos em Dias (Padrão pt-BR)</h2>
+      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_classificacao_risco</code>. Os intervalos medem os dias decorridos entre a data de início do recall e a emissão do relatório / data de encerramento publicada pela FDA.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -615,9 +616,9 @@ def gerar_relatorio_03(dados: dict[str, Any], pills: list[str]) -> str:
               <th class="num">% Categoria</th>
               <th class="num">Voluntários</th>
               <th class="num">Mandatários FDA</th>
-              <th class="num">Média até Reporte</th>
-              <th class="num">Mediana até Reporte</th>
-              <th class="num">Média até Encerramento</th>
+              <th class="num">Média Início → Relatório</th>
+              <th class="num">Mediana Início → Relatório</th>
+              <th class="num">Média Início → Encerramento</th>
             </tr>
           </thead>
           <tbody>{linhas_html}</tbody>
@@ -681,8 +682,8 @@ def gerar_relatorio_03(dados: dict[str, Any], pills: list[str]) -> str:
     }});
     """
     return _envelope_html(
-        titulo="03 · Matriz de Risco Sanitário, Iniciativa e SLA Regulatório",
-        subtitulo="Distribuição por classe de severidade (Class I, II e III), origem da ação regulatória e tempos médios de resposta.",
+        titulo="03 · Matriz de Risco Sanitário, Iniciativa e Intervalos de Relatório",
+        subtitulo="Distribuição por classe de severidade (Class I, II e III), origem da ação regulatória e dias entre o início do recall e a emissão do relatório.",
         eyebrow="Relatório 03 de 05 · Camada Gold",
         pills=pills,
         corpo=corpo,
@@ -715,30 +716,36 @@ def gerar_relatorio_04(dados: dict[str, Any], pills: list[str]) -> str:
     corpo = f"""
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Fabricantes nos EUA</div>
+        <div class="kpi-label">Empresas Sediadas nos EUA</div>
         <div class="kpi-value">{formatar_inteiro_br(total_eua)}</div>
-        <div class="kpi-sub">{formatar_pct_br(100.0 * total_eua / total_geral)} do total de recalls</div>
+        <div class="kpi-sub">{formatar_pct_br(100.0 * total_eua / total_geral)} — localização da empresa responsável</div>
       </div>
       <div class="kpi-card info">
-        <div class="kpi-label">Fabricantes Internacionais</div>
+        <div class="kpi-label">Empresas Sediadas Fora dos EUA</div>
         <div class="kpi-value">{formatar_inteiro_br(total_intl)}</div>
         <div class="kpi-sub">{formatar_pct_br(100.0 * total_intl / total_geral)} (Suécia, Países Baixos, Índia, Reino Unido...)</div>
       </div>
       <div class="kpi-card danger">
-        <div class="kpi-label">Estado Líder em Volume</div>
+        <div class="kpi-label">Estado-Sede Líder (EUA)</div>
         <div class="kpi-value">{escapar_html(top_estados[0]["estado_normalizado"])} (EUA)</div>
         <div class="kpi-sub">{formatar_inteiro_br(_int(top_estados[0]["total_recalls"]))} recalls · {formatar_inteiro_br(_int(top_estados[0]["recalls_classe_1"]))} Class I</div>
       </div>
     </div>
 
+    <div class="callout">
+      <strong>Escopo geográfico dos dados:</strong> os campos <code>country</code> e <code>state</code> na OpenFDA indicam a
+      <strong>localização da sede da empresa responsável (<code>recalling_firm</code>)</strong>. A abrangência geográfica de distribuição
+      dos produtos afetados é informada separadamente no campo textual <code>distribution_pattern</code> (preservado na Silver como <code>padrao_distribuicao</code>).
+    </div>
+
     <div class="grid-2">
       <div class="card">
-        <h2>Top 10 Localidades (Estado / Internacional) por Volume</h2>
-        <p class="desc">Comparativo de volume total e ocorrências críticas Class I nas 10 localidades mais expostas.</p>
+        <h2>Top 10 Localizações da Empresa Responsável por Volume</h2>
+        <p class="desc">Estados-sede (EUA) e países internacionais com maior concentração de itens e recalls Class I.</p>
         <div class="chart-box tall"><canvas id="chartGeo"></canvas></div>
       </div>
       <div class="card">
-        <h2>Top 10 Empresas por Recalls Críticos (Class I)</h2>
+        <h2>Top 10 Empresas Responsáveis por Recalls Críticos (Class I)</h2>
         <p class="desc">Empresas com maior concentração de itens classificados no grau mais alto de risco sanitário.</p>
         <div class="chart-box tall"><canvas id="chartEmpresas"></canvas></div>
       </div>
@@ -746,18 +753,18 @@ def gerar_relatorio_04(dados: dict[str, Any], pills: list[str]) -> str:
 
     <div class="card" style="margin-top:24px">
       <h2>Detalhamento Top 10 Empresas com Maior Exposição Class I (Padrão pt-BR)</h2>
-      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_geografia_e_empresas</code>.</p>
+      <p class="desc">Origem: <code>regulacao_fda.gold.recalls_por_geografia_e_empresas</code> (sede da empresa responsável).</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Empresa Responsável</th>
               <th>Categoria</th>
-              <th>Localidade</th>
+              <th>Sede (UF · País)</th>
               <th class="num">Total Recalls</th>
               <th class="num">Eventos</th>
               <th class="num">Class I</th>
-              <th class="num">Taxa Encerramento</th>
+              <th class="num">% Status Encerrado (FDA)</th>
             </tr>
           </thead>
           <tbody>{linhas_empresas}</tbody>
@@ -826,8 +833,8 @@ def gerar_relatorio_04(dados: dict[str, Any], pills: list[str]) -> str:
     }});
     """
     return _envelope_html(
-        titulo="04 · Concentração Geográfica e Exposição Corporativa",
-        subtitulo="Mapeamento dos estados, países e empresas com maior incidência de recalls totais e críticos (Class I).",
+        titulo="04 · Localização da Empresa Responsável e Exposição Corporativa",
+        subtitulo="Mapeamento das sedes (país e estado da empresa responsável recalling_firm) e das empresas com maior incidência de recalls Class I.",
         eyebrow="Relatório 04 de 05 · Camada Gold",
         pills=pills,
         corpo=corpo,
@@ -1081,7 +1088,7 @@ def gerar_portal_index(dados: dict[str, Any], pills: list[str]) -> str:
             "01",
             "01_panorama_executivo_recalls.html",
             "Panorama Executivo dos Recalls (2025)",
-            "Volume total, divisão entre Alimentos, Medicamentos e Dispositivos Médicos, severidade Class I e taxas de encerramento.",
+            "Volume total, divisão entre Alimentos, Medicamentos e Dispositivos Médicos, severidade Class I e status publicado pela FDA.",
         ),
         (
             "02",
@@ -1092,14 +1099,14 @@ def gerar_portal_index(dados: dict[str, Any], pills: list[str]) -> str:
         (
             "03",
             "03_matriz_risco_e_sla_regulatorio.html",
-            "Matriz de Risco e SLA Regulatório",
-            "Distribuição Class I / II / III por categoria, recalls voluntários vs. mandatários pela FDA e tempos médios em dias.",
+            "Matriz de Risco e Intervalos de Relatório",
+            "Distribuição Class I / II / III por categoria, recalls voluntários vs. mandatários pela FDA e dias entre início e emissão do relatório.",
         ),
         (
             "04",
             "04_concentracao_geografica_e_empresas.html",
-            "Concentração Geográfica e Empresas",
-            "Ranking de estados dos EUA, fabricantes internacionais e Top 10 empresas com maior incidência de recalls críticos.",
+            "Localização da Empresa Responsável e Top Empresas",
+            "Ranking de estados-sede (EUA), países internacionais da empresa responsável e Top 10 empresas por recalls críticos Class I.",
         ),
         (
             "05",

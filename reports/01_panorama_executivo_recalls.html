@@ -166,14 +166,14 @@ footer {
         <div class="kpi-sub">22,7% do total — risco grave à saúde</div>
       </div>
       <div class="kpi-card info">
-        <div class="kpi-label">Recalls Encerrados</div>
+        <div class="kpi-label">Status Publicado: Encerrado</div>
         <div class="kpi-value">1.615</div>
-        <div class="kpi-sub">Taxa global de encerramento: 30,5%</div>
+        <div class="kpi-sub">Terminated / Completed publicados pela FDA (30,5%)</div>
       </div>
       <div class="kpi-card warn">
-        <div class="kpi-label">Recalls em Aberto (Ongoing)</div>
+        <div class="kpi-label">Status Publicado: Ongoing</div>
         <div class="kpi-value">3.675</div>
-        <div class="kpi-sub">Monitoramento ativo na cadeia sanitária</div>
+        <div class="kpi-sub">Status publicado pela FDA (pode permanecer inalterado após a classificação)</div>
       </div>
     </div>
 
@@ -181,7 +181,8 @@ footer {
       <strong>Principais achados executivos:</strong> Em 2025, <strong>Dispositivos Médicos</strong> responderam por
       <strong>55,0%</strong> do volume total de recalls (2.908 itens),
       enquanto <strong>Alimentos</strong> concentraram a maior severidade crítica: quase metade dos recalls alimentícios
-      (<strong>47,8%</strong>) foi classificada como <strong>Class I</strong>, mas com altíssima taxa de encerramento rápido (<strong>91,7%</strong>).
+      (<strong>47,8%</strong>) foi classificada como <strong>Class I</strong>, com <strong>91,7%</strong> apresentando status publicado pela FDA como <code>Terminated</code>/<code>Completed</code>.
+      <em>Nota metodológica:</em> segundo a OpenFDA, o campo <code>status</code> publicado pela FDA pode permanecer como <code>Ongoing</code> após a classificação inicial.
     </div>
 
     <div class="grid-2">
@@ -191,8 +192,8 @@ footer {
         <div class="chart-box"><canvas id="chartRosca"></canvas></div>
       </div>
       <div class="card">
-        <h2>Total de Recalls vs. Recalls Críticos (Class I) e Encerrados</h2>
-        <p class="desc">Comparação direta entre volume, criticidade e velocidade de encerramento por categoria.</p>
+        <h2>Total de Recalls vs. Críticos (Class I) e Status Publicado Encerrado</h2>
+        <p class="desc">Comparação direta entre volume, criticidade e status publicado pela FDA por categoria.</p>
         <div class="chart-box"><canvas id="chartBarras"></canvas></div>
       </div>
     </div>
@@ -210,8 +211,8 @@ footer {
               <th class="num">Eventos Distintos</th>
               <th class="num">Class I</th>
               <th class="num">% Class I</th>
-              <th class="num">Em Aberto</th>
-              <th class="num">Taxa Encerramento</th>
+              <th class="num">Status Ongoing (FDA)</th>
+              <th class="num">% Status Encerrado (FDA)</th>
             </tr>
           </thead>
           <tbody><tr>

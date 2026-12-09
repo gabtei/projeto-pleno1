@@ -35,13 +35,13 @@ A **OpenFDA Enforcement API** (`https://api.fda.gov`) é a API pública oficial 
 **Por que esta API é excelente para Engenharia de Dados?**
 - 🔓 **100% pública e sem autenticação (zero chaves/segredos):** limite de `240 req/min` e `1.000 req/dia` sem chave (este pipeline executa apenas **36 chamadas** para o ano inteiro).
 - 📦 **JSON nativo com metadados de reconciliação:** cada resposta informa `meta.results.total`, permitindo validar `len(results) == meta.results.total` **antes** de gravar na Landing (proteção total contra carga parcial).
-- 🔪 **Fatiamento natural em 2 dimensões:** por **categoria** (`food`, `drug`, `device`) e por **janela temporal** (`ano=2025/mes=01..12.json`), onde o maior mês tem **395 registros** (39,5% do limite de 1.000 por chamada).
-- 🆔 **Chave estável e ciclo de vida real:** recalls evoluem de `Ongoing` para `Completed` / `Terminated` e recebem atualizações semanais em `meta.last_updated`, tornando o `MERGE` com condição de versão um problema real de produção.
+- 🔪 **Fatiamento natural em 2 dimensões + Snapshots Imutáveis:** por **categoria** (`food`, `drug`, `device`) e por **mês** (`ano=2025/mes=01..12/coleta=YYYY-MM-DD_<hash12>.json`), onde o maior mês tem **395 registros** (39,5% do limite de 1.000 por chamada).
+- 🆔 **Chave estável, proveniência e detecção de revisões:** cada snapshot carrega hash canônico SHA-256 e data de coleta (`coleta_em`), e cada item na Silver possui `hash_conteudo` — garantindo que revisões publicadas pela FDA em meses já carregados cheguem até a Silver e a Gold mesmo mantendo a mesma data de cabeçalho.
 
 ### 💼 Perguntas de Negócio Respondidas (Persona: Risco Sanitário, Qualidade & Compliance)
-1. **Panorama e Sazonalidade:** *Qual é o volume mensal de recalls por categoria regulatória em 2025 e em quais meses ocorre maior pressão de recalls críticos (`Class I`)?*
-2. **Severidade, Iniciativa e SLA Regulatório:** *Como os recalls se distribuem por classificação de risco (`Class I`, `Class II`, `Class III`), qual a participação de ações voluntárias versus mandatárias pela FDA e quanto tempo leva entre o início do recall, o reporte oficial e o encerramento?*
-3. **Concentração Geográfica e Exposição Corporativa:** *Quais estados dos EUA, países estrangeiros e empresas concentram mais recalls totais e críticos (`Class I`)?*
+1. **Panorama e Sazonalidade:** *Qual é o volume mensal de recalls por categoria regulatória em 2025, qual a proporção de recalls críticos (`Class I`) e como se distribui o status publicado pela FDA?*
+2. **Severidade, Iniciativa e Intervalos de Tempo:** *Como os recalls se distribuem por classificação de risco (`Class I`, `Class II`, `Class III`), qual a participação de ações voluntárias versus mandatárias pela FDA e quantos dias decorrem entre o início do recall e a emissão do relatório oficial / data de encerramento?*
+3. **Localização da Empresa Responsável e Exposição Corporativa:** *Quais estados-sede nos EUA, países estrangeiros e empresas responsáveis (`recalling_firm`) concentram mais recalls totais e críticos (`Class I`)?*
 
 ---
 
@@ -54,10 +54,10 @@ Todos os relatórios abaixo foram gerados de forma reprodutível a partir das ta
 | # | Relatório | Pergunta Respondida | Acesso Online (Renderizado) | Arquivo Local no Repo |
 | :-: | :--- | :--- | :---: | :---: |
 | 🏠 | **Portal Executivo (Hub)** | Visão geral de KPIs e navegação entre os 5 relatórios | [Abrir Portal](https://gabtei.github.io/projeto-pleno1/) | [reports/index.html](./reports/index.html) |
-| **01** | **Panorama Executivo (2025)** | Volume total, divisão por categoria, severidade `Class I` e taxa de encerramento | [Abrir Relatório 01](https://gabtei.github.io/projeto-pleno1/01_panorama_executivo_recalls.html) | [reports/01_panorama_executivo_recalls.html](./reports/01_panorama_executivo_recalls.html) |
+| **01** | **Panorama Executivo (2025)** | Volume total, divisão por categoria, severidade `Class I` e status publicado pela FDA | [Abrir Relatório 01](https://gabtei.github.io/projeto-pleno1/01_panorama_executivo_recalls.html) | [reports/01_panorama_executivo_recalls.html](./reports/01_panorama_executivo_recalls.html) |
 | **02** | **Evolução Mensal e Sazonalidade** | Cadência mensal (`Jan/2025`–`Dez/2025`) e picos críticos `Class I` | [Abrir Relatório 02](https://gabtei.github.io/projeto-pleno1/02_evolucao_mensal_sazonalidade.html) | [reports/02_evolucao_mensal_sazonalidade.html](./reports/02_evolucao_mensal_sazonalidade.html) |
-| **03** | **Matriz de Risco e SLA Regulatório** | Distribuição `Class I/II/III`, voluntários vs. mandatários FDA e SLA em dias | [Abrir Relatório 03](https://gabtei.github.io/projeto-pleno1/03_matriz_risco_e_sla_regulatorio.html) | [reports/03_matriz_risco_e_sla_regulatorio.html](./reports/03_matriz_risco_e_sla_regulatorio.html) |
-| **04** | **Geografia e Exposição Corporativa** | Top estados dos EUA, fabricantes internacionais e Top 10 empresas `Class I` | [Abrir Relatório 04](https://gabtei.github.io/projeto-pleno1/04_concentracao_geografica_e_empresas.html) | [reports/04_concentracao_geografica_e_empresas.html](./reports/04_concentracao_geografica_e_empresas.html) |
+| **03** | **Matriz de Risco e Intervalos de Relatório** | Distribuição `Class I/II/III`, voluntários vs. mandatários FDA e dias entre início e relatório | [Abrir Relatório 03](https://gabtei.github.io/projeto-pleno1/03_matriz_risco_e_sla_regulatorio.html) | [reports/03_matriz_risco_e_sla_regulatorio.html](./reports/03_matriz_risco_e_sla_regulatorio.html) |
+| **04** | **Localização da Empresa e Top Empresas** | Estados-sede (EUA), países internacionais da `recalling_firm` e Top 10 empresas `Class I` | [Abrir Relatório 04](https://gabtei.github.io/projeto-pleno1/04_concentracao_geografica_e_empresas.html) | [reports/04_concentracao_geografica_e_empresas.html](./reports/04_concentracao_geografica_e_empresas.html) |
 | **05** | **Qualidade, Reconciliação e Idempotência** | Conferência API → Gold, 5 regras de Data Quality e prova do `2º MERGE = 0` | [Abrir Relatório 05](https://gabtei.github.io/projeto-pleno1/05_qualidade_reconciliacao_lakehouse.html) | [reports/05_qualidade_reconciliacao_lakehouse.html](./reports/05_qualidade_reconciliacao_lakehouse.html) |
 
 ---
@@ -69,11 +69,11 @@ Todos os relatórios abaixo foram gerados de forma reprodutível a partir das ta
 ```mermaid
 flowchart LR
     API["🌐 OpenFDA Enforcement API\n(food · drug · device)\nJSON público · sem chave"]
-    -->|01_bronze_ingestao.py\nValidação meta.results.total| LANDING["📦 Volume Landing\n/Volumes/regulacao_fda/bronze/landing/\nrecalls/<categoria>/ano=2025/mes=01..12.json"]
+    -->|01_bronze_ingestao.py\nValidação meta.results.total + SHA-256| LANDING["📦 Volume Landing\n/Volumes/regulacao_fda/bronze/landing/\nrecalls/<cat>/ano=2025/mes=01..12/\ncoleta=YYYY-MM-DD_<hash>.json"]
     LANDING -->|Auto Loader cloudFiles\navailableNow=True + checkpoint isolado| BRONZE["🥉 Camada Bronze\nbronze.food_raw\nbronze.drug_raw\nbronze.device_raw"]
-    BRONZE -->|02_silver_recalls.py\nContrato + 5 Regras DQ + MERGE| SILVER["🥈 Camada Silver\nsilver.recalls\nPK: categoria + numero_recall\nChange Data Feed ativo"]
-    SILVER -->|03_gold_analitico.sql\n100% SQL CREATE OR REPLACE| GOLD["🥇 Camada Gold\ngold.recalls_por_mes\ngold.recalls_por_classificacao_risco\ngold.recalls_por_geografia_e_empresas"]
-    GOLD -->|scripts/gerar_relatorios.py\nFormatação pt-BR + anti-XSS| REPORTS["📊 Portal + 5 Relatórios HTML\nreports/index.html\nGitHub Pages"]
+    BRONZE -->|02_silver_recalls.py\nContrato + DQ + hash_conteudo + MERGE| SILVER["🥈 Camada Silver\nsilver.recalls\nPK: categoria + numero_recall\nChange Data Feed ativo"]
+    SILVER -->|03_gold_analitico.sql\n100% SQL + assert_true bloqueante| GOLD["🥇 Camada Gold\ngold.recalls_por_mes\ngold.recalls_por_classificacao_risco\ngold.recalls_por_geografia_e_empresas"]
+    GOLD -->|exportar_gold_para_relatorios.py\n+ gerar_relatorios.py| REPORTS["📊 Portal + 5 Relatórios HTML\nreports/index.html\nGitHub Pages"]
 ```
 
 ### ⚙️ DAG do Job Serverless (`pipeline_recalls_fda` no `databricks.yml`)
@@ -100,7 +100,8 @@ flowchart TD
 | :--- | :--- | :--- |
 | **Grão da Silver** | **1 linha = 1 item de recall** (`categoria`, `numero_recall`) | Um único `event_id` agrupa múltiplos produtos/lotes (em 2025, **5.290 recalls** pertencem a **1.874 eventos distintos**). Por isso `numero_recall` (`recall_number`) compõe a PK e `id_evento` permanece como atributo analítico. |
 | **Chave Primária** | `PRIMARY KEY (categoria, numero_recall)` | Declarada no `CREATE TABLE` para documentação no Unity Catalog e reforçada por deduplicação (`row_number()`) + `MERGE INTO`. |
-| **Critério de Versão (`MERGE`)** | `atualizado_em = GREATEST(data_atualizacao_api, COALESCE(data_encerramento, data_relatorio, data_classificacao, data_inicio_recall))` | Combina a data da revisão semanal da OpenFDA (`meta.last_updated`) com o marco mais recente do ciclo de vida do recall. O `MERGE` só atualiza quando `s.atualizado_em > t.atualizado_em`, impedindo que dados antigos sobrescrevam revisões recentes e garantindo **0 linhas afetadas** em reprocessamentos. |
+| **Snapshots Imutáveis e Revisões (`MERGE`)** | Landing `ano=YYYY/mes=MM/coleta=YYYY-MM-DD_<hash12>.json` + `hash_conteudo` e `coleta_em` na Silver | Se o conteúdo não mudou, nenhum arquivo novo é gravado. Se a FDA revisar qualquer item de um mês já carregado (mesmo na mesma data `meta.last_updated`), um novo snapshot imutável entra na Landing → Auto Loader ingere na Bronze → Silver detecta `s.hash_conteudo <> t.hash_conteudo` respeitando a ordem dos snapshots e atualiza apenas os registros alterados. Reprocessamentos antigos nunca sobrescrevem versões mais recentes. |
+| **Reconciliação Bloqueante na Gold** | `LEFT JOIN` a partir das 3 categorias esperadas (`food`, `drug`, `device`) + `assert_true(...)` em SQL | Garante que nenhuma categoria ausente seja ocultada por `INNER JOIN` e **interrompe o Job com erro explicativo** caso qualquer tabela Gold divirja da Silver. |
 | **Decisão de Escopo** | **Manter 100% dos recalls válidos** na Silver (`Ongoing`, `Completed`, `Terminated`; EUA e Internacional) | Preserva a rastreabilidade completa para análises de risco ativo e cadeia global de suprimentos. Recortes específicos ficam transparentes nas consultas da Gold. |
 | **Schema Opcional (`device`)** | `cloudFiles.schemaHints` na Bronze + inspeção dinâmica de struct na Silver | Em meses de `device` sem recalls encerrados, o JSON da OpenFDA omite completamente o campo `termination_date` (24 chaves vs. 25). O tratamento defensivo evita `UnknownFieldException` e `UNRESOLVED_COLUMN`. |
 | **Armazenamento vs. Apresentação** | ISO/Nativo nas tabelas Delta (`DATE`, `INT`, `DOUBLE`) · **pt-BR nos relatórios** (`DD/MM/AAAA`, `1.234,5`) | Mantém ordenação, índices e compatibilidade total com SQL/BI nas tabelas, entregando leitura executiva brasileira na camada de apresentação. |
@@ -133,7 +134,7 @@ Período analisado: **`01/01/2025` a `31/12/2025`** · Última atualização ofi
 | `v5` | `MERGE` (2ª execução) | `drug` | 765 | **0** | **0** | **0** | ✅ **Idempotente (0 linhas mexidas)** |
 | `v6` | `MERGE` (2ª execução) | `device` | 2.908 | **0** | **0** | **0** | ✅ **Idempotente (0 linhas mexidas)** |
 
-> Na camada **Bronze**, a 2ª execução via Auto Loader também gravou **0 linhas novas** nas três tabelas (`food_raw`, `drug_raw`, `device_raw`), preservando exatamente 12 arquivos por tabela sem commits vazios.
+> Na camada **Bronze**, a 2ª execução com **`extrair=sim`** (`run_id: 300549887846689`, após a carga inicial `run_id: 585823631221469`) validou o hash canônico SHA-256 dos 36 meses, gravou **0 novos snapshots** na Landing e **0 linhas novas** na Bronze, comprovando idempotência ponta a ponta desde a chamada à API.
 
 ### 3. Auditoria das 5 Regras de Data Quality (Baseadas nos Dados Reais)
 
@@ -153,9 +154,9 @@ Período analisado: **`01/01/2025` a `31/12/2025`** · Última atualização ofi
 
 ## 💡 Principais Insights de Negócio (2025)
 
-- **Alimentos vs. Dispositivos Médicos:** Dispositivos Médicos concentram **55,0%** do volume total (`2.908` recalls) e **100% dos 38 recalls mandatários pela FDA**, permanecendo em grande maioria em aberto (`98,1%` `Ongoing`) devido à complexidade de rastreamento clínico/hospitalar. Já Alimentos respondem por **47,8% de criticidade `Class I`** (`773` recalls), mas possuem altíssima agilidade de encerramento (**91,7%** encerrados, SLA médio de **180,3 dias**).
-- **Concentração Geográfica:** **86,5%** dos recalls (`4.578`) vêm de empresas sediadas nos EUA — lideradas por **CA (`672`)**, **PA (`491`)**, **IL (`438`)** e **NJ (`418`)** — e **13,5%** (`712`) de fabricantes internacionais (liderados por **Suécia: `127`**, **Países Baixos: `96`**, **Índia: `63`** e **Reino Unido: `57`**).
-- **Exposição Corporativa Crítica (`Class I`):** em Alimentos, destacam-se *Fresh & Ready Foods LLC* (`89 Class I`, 100,0% encerrados) e *Harris Teeter* (`85 Class I`, 100,0% encerrados); em Dispositivos Médicos, *Boston Scientific Corporation* (`48 Class I`, 0,0% encerrados) e *Olympus Corporation of the Americas* (`27 Class I`, 0,0% encerrados).
+- **Volume, Severidade e Status Publicado pela FDA:** Dispositivos Médicos concentram **55,0%** do volume total (`2.908` recalls) e **100% dos 38 recalls mandatários pela FDA**, com **98,1%** apresentando status publicado pela FDA como `Ongoing`. Já Alimentos respondem por **47,8% de criticidade `Class I`** (`773` recalls), com **91,7%** apresentando status publicado `Terminated`/`Completed` (média de **180,3 dias** entre início e data de encerramento publicada em `Class I`). *(Nota metodológica: conforme documentação da OpenFDA, o campo `status` publicado no Enforcement Report pode permanecer inalterado após a classificação inicial.)*
+- **Localização da Empresa Responsável (`recalling_firm`):** **86,5%** dos recalls (`4.578`) pertencem a empresas sediadas nos EUA — lideradas por **CA (`672`)**, **PA (`491`)**, **IL (`438`)** e **NJ (`418`)** — e **13,5%** (`712`) a empresas sediadas fora dos EUA (lideradas por **Suécia: `127`**, **Países Baixos: `96`**, **Índia: `63`** e **Reino Unido: `57`**). *(Nota: país e estado representam a sede da empresa responsável; a abrangência de distribuição dos produtos é preservada na Silver no campo `padrao_distribuicao`.)*
+- **Exposição Corporativa Crítica (`Class I`):** em Alimentos, destacam-se *Fresh & Ready Foods LLC* (`89 Class I`, 100,0% status encerrado) e *Harris Teeter* (`85 Class I`, 100,0% status encerrado); em Dispositivos Médicos, *Boston Scientific Corporation* (`48 Class I`, 0,0% status encerrado) e *Olympus Corporation of the Americas* (`27 Class I`, 0,0% status encerrado).
 
 ---
 
@@ -180,12 +181,13 @@ projeto-pleno1/
 │   ├── 04_concentracao_geografica_e_empresas.html
 │   └── 05_qualidade_reconciliacao_lakehouse.html
 ├── scripts/
+│   ├── exportar_gold_para_relatorios.py         # Exporta Gold/Silver do Databricks para JSON (via SQL Statements API)
 │   └── gerar_relatorios.py                      # Gerador reprodutível dos relatórios HTML (pt-BR + anti-XSS)
 ├── src/
 │   ├── __init__.py
-│   └── openfda_utils.py                         # Validações allowlist/regex, janelas mensais e formatação pt-BR
+│   └── openfda_utils.py                         # Validações allowlist/regex, snapshots SHA-256 e formatação pt-BR
 ├── tests/
-│   └── test_openfda_utils.py                    # Suíte pytest (24+ testes de segurança, extração e pt-BR)
+│   └── test_openfda_utils.py                    # Suíte pytest (27 testes de segurança, snapshots, extração e pt-BR)
 ├── databricks.yml                               # Databricks Asset Bundle (Job serverless com 7 tasks)
 ├── pyproject.toml                               # Configuração de pytest e ruff
 ├── .gitignore                                   # Bloqueia local/, .databricks/, .env*, chaves e caches
@@ -241,7 +243,19 @@ databricks bundle run pipeline_recalls_fda -t dev -p meu-perfil --params ano=202
 databricks bundle run pipeline_recalls_fda -t dev -p meu-perfil --params ano=2025,extrair=nao
 ```
 
-### 6. Rodar Testes Unitários e Linter Localmente
+### 6. Regenerar o Portal e os 5 Relatórios HTML a partir da sua Gold
+```bash
+# 1. Descobrir o ID do seu SQL Warehouse
+databricks warehouses list -p meu-perfil
+
+# 2. Exportar as tabelas Gold/Silver para JSON (em local/, ignorado pelo Git)
+python scripts/exportar_gold_para_relatorios.py --warehouse-id <WAREHOUSE_ID> --profile meu-perfil --catalogo regulacao_fda --saida local/dados_lakehouse.json
+
+# 3. Gerar o portal reports/index.html e os 5 relatórios HTML interativos em pt-BR
+python scripts/gerar_relatorios.py --entrada local/dados_lakehouse.json --saida reports
+```
+
+### 7. Rodar Testes Unitários e Linter Localmente
 ```bash
 uv run --with pytest pytest
 uv run --with ruff ruff check src tests scripts
