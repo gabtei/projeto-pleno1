@@ -9,7 +9,7 @@
 -- MAGIC 2. **`gold.recalls_por_classificacao_risco`** — *Como os recalls se distribuem por classificação de severidade (`Class I`, `II`, `III`), iniciativa (voluntária vs. mandatária FDA) e qual o SLA médio em dias até o reporte oficial e encerramento?*
 -- MAGIC 3. **`gold.recalls_por_geografia_e_empresas`** — *Quais países, estados e empresas concentram o maior volume de recalls totais e críticos (`Class I`) por categoria?*
 -- MAGIC
--- MAGIC Todas as tabelas usam `CREATE OR REPLACE TABLE` (operação atômica no Delta Lake), possuem `COMMENT` em Português/BR e são validadas ao final contra `silver.recalls`.
+-- MAGIC Todas as tabelas usam `CREATE OR REPLACE TABLE` (operação atômica no Delta Lake), possuem `COMMENT` em Português/BR na tabela e nas colunas e são validadas ao final contra `silver.recalls`.
 
 -- COMMAND ----------
 
@@ -36,21 +36,8 @@ COMMENT 'Camada Gold: tabelas analíticas de negócio prontas para consumo em SQ
 
 -- COMMAND ----------
 
-CREATE OR REPLACE TABLE gold.recalls_por_mes (
-    categoria               STRING COMMENT 'Categoria regulatória OpenFDA (food, drug, device).',
-    rotulo_categoria        STRING COMMENT 'Nome da categoria em Português/BR (Alimentos, Medicamentos, Dispositivos Médicos).',
-    ano_relatorio           INT    COMMENT 'Ano de publicação no Enforcement Report da FDA.',
-    mes_relatorio           INT    COMMENT 'Mês de publicação (1 a 12).',
-    mes_referencia          DATE   COMMENT 'Primeiro dia do mês de referência (facilita séries temporais em BI).',
-    total_recalls           BIGINT COMMENT 'Quantidade total de itens de recall no mês e categoria.',
-    eventos_distintos       BIGINT COMMENT 'Quantidade de eventos distintos (id_evento) no mês e categoria.',
-    recalls_classe_1        BIGINT COMMENT 'Quantidade de recalls críticos Class I (risco de morte ou dano grave à saúde).',
-    pct_classe_1            DOUBLE COMMENT 'Percentual de recalls Class I dentro do total do mês e categoria.',
-    recalls_em_aberto       BIGINT COMMENT 'Recalls com status Ongoing.',
-    recalls_encerrados      BIGINT COMMENT 'Recalls com status Terminated ou Completed.',
-    recalls_com_alerta_dq   BIGINT COMMENT 'Recalls sinalizados por alguma regra não bloqueante de Data Quality na Silver.'
-)
-COMMENT 'Evolução mensal de recalls sanitários da OpenFDA por categoria regulatória. Não somar eventos_distintos entre categorias sem considerar o grão.'
+CREATE OR REPLACE TABLE gold.recalls_por_mes
+COMMENT 'Evolução mensal de recalls sanitários da OpenFDA por categoria regulatória. Grão: 1 linha por (categoria, ano_relatorio, mes_relatorio).'
 AS
 SELECT
     categoria,
@@ -76,6 +63,21 @@ ORDER BY ano_relatorio, mes_relatorio, categoria;
 
 -- COMMAND ----------
 
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN categoria             COMMENT 'Categoria regulatória OpenFDA (food, drug, device).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN rotulo_categoria      COMMENT 'Nome da categoria em Português/BR (Alimentos, Medicamentos, Dispositivos Médicos).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN ano_relatorio         COMMENT 'Ano de publicação no Enforcement Report da FDA.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN mes_relatorio         COMMENT 'Mês de publicação (1 a 12).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN mes_referencia        COMMENT 'Primeiro dia do mês de referência (facilita séries temporais em BI).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN total_recalls         COMMENT 'Quantidade total de itens de recall no mês e categoria.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN eventos_distintos     COMMENT 'Quantidade de eventos distintos (id_evento) no mês e categoria.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_classe_1      COMMENT 'Quantidade de recalls críticos Class I (risco de morte ou dano grave à saúde).';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN pct_classe_1          COMMENT 'Percentual de recalls Class I dentro do total do mês e categoria.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_em_aberto     COMMENT 'Recalls com status Ongoing.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_encerrados    COMMENT 'Recalls com status Terminated ou Completed.';
+ALTER TABLE gold.recalls_por_mes ALTER COLUMN recalls_com_alerta_dq COMMENT 'Recalls sinalizados por alguma regra não bloqueante de Data Quality na Silver.';
+
+-- COMMAND ----------
+
 -- Visão executiva mensal lado a lado (sem PIVOT, usando FILTER)
 SELECT
     date_format(mes_referencia, 'MM/yyyy')                                  AS mes_br,
@@ -97,21 +99,7 @@ ORDER BY mes_referencia;
 
 -- COMMAND ----------
 
-CREATE OR REPLACE TABLE gold.recalls_por_classificacao_risco (
-    categoria                      STRING COMMENT 'Categoria regulatória OpenFDA (food, drug, device).',
-    rotulo_categoria               STRING COMMENT 'Nome da categoria em Português/BR.',
-    classificacao_risco            STRING COMMENT 'Severidade sanitária FDA (Class I, Class II, Class III, Not Yet Classified).',
-    total_recalls                  BIGINT COMMENT 'Quantidade de recalls nesta categoria e classificação.',
-    pct_na_categoria               DOUBLE COMMENT 'Participação percentual dentro da própria categoria (soma 100% por categoria).',
-    recalls_voluntarios            BIGINT COMMENT 'Recalls iniciados voluntariamente pela empresa.',
-    recalls_mandatarios_fda        BIGINT COMMENT 'Recalls determinados mandatoriamente pela FDA.',
-    recalls_origem_nao_informada   BIGINT COMMENT 'Recalls sem origem_iniciativa informada no registro bruto (tratados na DQ-4).',
-    recalls_em_aberto              BIGINT COMMENT 'Recalls ainda em aberto (Ongoing).',
-    recalls_encerrados             BIGINT COMMENT 'Recalls concluídos ou encerrados (Completed / Terminated).',
-    media_dias_ate_relatorio       DOUBLE COMMENT 'Média de dias entre o início do recall e a publicação oficial pela FDA.',
-    mediana_dias_ate_relatorio     DOUBLE COMMENT 'Mediana de dias entre o início do recall e a publicação oficial pela FDA.',
-    media_dias_ate_encerramento    DOUBLE COMMENT 'Duração média em dias entre o início do recall e o encerramento oficial (apenas encerrados).'
-)
+CREATE OR REPLACE TABLE gold.recalls_por_classificacao_risco
 COMMENT 'Distribuição de recalls por categoria e classificação de risco FDA, incluindo iniciativa regulatória e SLA médio/mediano em dias.'
 AS
 SELECT
@@ -139,6 +127,22 @@ ORDER BY categoria, classificacao_risco;
 
 -- COMMAND ----------
 
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN categoria                    COMMENT 'Categoria regulatória OpenFDA (food, drug, device).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN rotulo_categoria             COMMENT 'Nome da categoria em Português/BR.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN classificacao_risco          COMMENT 'Severidade sanitária FDA (Class I, Class II, Class III, Not Yet Classified).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN total_recalls                COMMENT 'Quantidade de recalls nesta categoria e classificação.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN pct_na_categoria             COMMENT 'Participação percentual dentro da própria categoria (soma 100% por categoria).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_voluntarios          COMMENT 'Recalls iniciados voluntariamente pela empresa.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_mandatarios_fda      COMMENT 'Recalls determinados mandatoriamente pela FDA.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_origem_nao_informada COMMENT 'Recalls sem origem_iniciativa informada no registro bruto (tratados na DQ-4).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_em_aberto            COMMENT 'Recalls ainda em aberto (Ongoing).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN recalls_encerrados           COMMENT 'Recalls concluídos ou encerrados (Completed / Terminated).';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_relatorio     COMMENT 'Média de dias entre o início do recall e a publicação oficial pela FDA.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN mediana_dias_ate_relatorio   COMMENT 'Mediana de dias entre o início do recall e a publicação oficial pela FDA.';
+ALTER TABLE gold.recalls_por_classificacao_risco ALTER COLUMN media_dias_ate_encerramento  COMMENT 'Duração média em dias entre o início do recall e o encerramento oficial (apenas encerrados).';
+
+-- COMMAND ----------
+
 SELECT * FROM gold.recalls_por_classificacao_risco ORDER BY categoria, classificacao_risco;
 
 -- COMMAND ----------
@@ -148,20 +152,7 @@ SELECT * FROM gold.recalls_por_classificacao_risco ORDER BY categoria, classific
 
 -- COMMAND ----------
 
-CREATE OR REPLACE TABLE gold.recalls_por_geografia_e_empresas (
-    categoria              STRING  COMMENT 'Categoria regulatória OpenFDA (food, drug, device).',
-    rotulo_categoria       STRING  COMMENT 'Nome da categoria em Português/BR.',
-    pais                   STRING  COMMENT 'País sede da empresa responsável (normalizado para Não Informado quando ausente).',
-    estado_normalizado     STRING  COMMENT 'Estado/UF da empresa nos EUA ou marcador Internacional / Não Informado.',
-    eh_eua                 BOOLEAN COMMENT 'Indicador se a sede da empresa está nos Estados Unidos.',
-    empresa_responsavel    STRING  COMMENT 'Nome da empresa responsável pelo recall.',
-    total_recalls          BIGINT  COMMENT 'Total de itens de recall atribuídos à empresa/localidade.',
-    eventos_distintos      BIGINT  COMMENT 'Quantidade de eventos distintos (id_evento).',
-    recalls_classe_1       BIGINT  COMMENT 'Quantidade de recalls críticos Class I.',
-    recalls_em_aberto      BIGINT  COMMENT 'Quantidade de recalls em aberto (Ongoing).',
-    recalls_encerrados     BIGINT  COMMENT 'Quantidade de recalls encerrados (Terminated / Completed).',
-    taxa_encerramento_pct  DOUBLE  COMMENT 'Percentual de recalls encerrados em relação ao total.'
-)
+CREATE OR REPLACE TABLE gold.recalls_por_geografia_e_empresas
 COMMENT 'Concentração geográfica (país/estado) e exposição por empresa fabricante/distribuidora, mantendo soma exata contra silver.recalls.'
 AS
 SELECT
@@ -188,6 +179,21 @@ SELECT
 FROM silver.recalls
 GROUP BY ALL
 ORDER BY categoria, recalls_classe_1 DESC, total_recalls DESC;
+
+-- COMMAND ----------
+
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN categoria             COMMENT 'Categoria regulatória OpenFDA (food, drug, device).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN rotulo_categoria      COMMENT 'Nome da categoria em Português/BR.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN pais                  COMMENT 'País sede da empresa responsável (normalizado para Não Informado quando ausente).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN estado_normalizado    COMMENT 'Estado/UF da empresa nos EUA ou marcador Internacional / Não Informado.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN eh_eua                COMMENT 'Indicador se a sede da empresa está nos Estados Unidos.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN empresa_responsavel   COMMENT 'Nome da empresa responsável pelo recall.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN total_recalls         COMMENT 'Total de itens de recall atribuídos à empresa/localidade.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN eventos_distintos     COMMENT 'Quantidade de eventos distintos (id_evento).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_classe_1      COMMENT 'Quantidade de recalls críticos Class I.';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_em_aberto     COMMENT 'Quantidade de recalls em aberto (Ongoing).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN recalls_encerrados    COMMENT 'Quantidade de recalls encerrados (Terminated / Completed).';
+ALTER TABLE gold.recalls_por_geografia_e_empresas ALTER COLUMN taxa_encerramento_pct COMMENT 'Percentual de recalls encerrados em relação ao total.';
 
 -- COMMAND ----------
 
