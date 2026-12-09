@@ -96,9 +96,7 @@ def validar_sim_nao(valor: str, nome_parametro: str) -> bool:
         return True
     if normalizado in ("nao", "não", "n", "false", "0"):
         return False
-    raise ValueError(
-        f"Valor inválido para '{nome_parametro}': '{valor}'. Utilize 'sim' ou 'nao'."
-    )
+    raise ValueError(f"Valor inválido para '{nome_parametro}': '{valor}'. Utilize 'sim' ou 'nao'.")
 
 
 def derivar_configuracao_categoria(catalogo: str, categoria: str) -> dict[str, str]:
